@@ -1,0 +1,26 @@
+# Uploads
+public/uploads/*
+!public/uploads/.gitkeep
+
+# Configuration (gerekirse)
+# config/database.php
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Cache
+cache/
+tmp/
+
