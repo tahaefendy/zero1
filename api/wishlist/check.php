@@ -37,14 +37,21 @@ if ($productId <= 0) {
     exit;
 }
 
-// Favoride var mı kontrol et
-$existingWishlist = $db->fetch(
-    "SELECT id FROM wishlist WHERE user_id = ? AND product_id = ?",
-    [$userId, $productId]
-);
+try {
+    // Favoride var mı kontrol et
+    $existingWishlist = $db->fetch(
+        "SELECT id FROM wishlist WHERE user_id = ? AND product_id = ?",
+        [$userId, $productId]
+    );
 
-echo json_encode([
-    'success' => true,
-    'is_favorite' => !empty($existingWishlist)
-]);
+    echo json_encode([
+        'success' => true,
+        'is_favorite' => !empty($existingWishlist)
+    ]);
+} catch (Exception $e) {
+    echo json_encode([
+        'success' => false,
+        'message' => 'Veritabanı hatası: ' . $e->getMessage()
+    ]);
+}
 

@@ -47,49 +47,56 @@ if ($productId <= 0) {
     exit;
 }
 
-// Ürünün var olup olmadığını kontrol et
-$product = $db->fetch(
-    "SELECT id, name, status FROM products WHERE id = ? AND status = 'active'",
-    [$productId]
-);
+try {
+    // Ürünün var olup olmadığını kontrol et
+    $product = $db->fetch(
+        "SELECT id, name, status FROM products WHERE id = ? AND status = 'active'",
+        [$productId]
+    );
 
-if (!$product) {
+    if (!$product) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Ürün bulunamadı veya aktif değil'
+        ]);
+        exit;
+    }
+
+    // Favoride var mı kontrol et
+    $existingWishlist = $db->fetch(
+        "SELECT id FROM wishlist WHERE user_id = ? AND product_id = ?",
+        [$userId, $productId]
+    );
+
+    if ($existingWishlist) {
+        // Favoriden çıkar
+        $db->query(
+            "DELETE FROM wishlist WHERE user_id = ? AND product_id = ?",
+            [$userId, $productId]
+        );
+        
+        echo json_encode([
+            'success' => true,
+            'message' => 'Ürün favorilerden çıkarıldı',
+            'is_favorite' => false
+        ]);
+    } else {
+        // Favoriye ekle
+        $db->query(
+            "INSERT INTO wishlist (user_id, product_id) VALUES (?, ?)",
+            [$userId, $productId]
+        );
+        
+        echo json_encode([
+            'success' => true,
+            'message' => 'Ürün favorilere eklendi',
+            'is_favorite' => true
+        ]);
+    }
+} catch (Exception $e) {
     echo json_encode([
         'success' => false,
-        'message' => 'Ürün bulunamadı veya aktif değil'
-    ]);
-    exit;
-}
-
-// Favoride var mı kontrol et
-$existingWishlist = $db->fetch(
-    "SELECT id FROM wishlist WHERE user_id = ? AND product_id = ?",
-    [$userId, $productId]
-);
-
-if ($existingWishlist) {
-    // Favoriden çıkar
-    $db->query(
-        "DELETE FROM wishlist WHERE user_id = ? AND product_id = ?",
-        [$userId, $productId]
-    );
-    
-    echo json_encode([
-        'success' => true,
-        'message' => 'Ürün favorilerden çıkarıldı',
-        'is_favorite' => false
-    ]);
-} else {
-    // Favoriye ekle
-    $db->query(
-        "INSERT INTO wishlist (user_id, product_id) VALUES (?, ?)",
-        [$userId, $productId]
-    );
-    
-    echo json_encode([
-        'success' => true,
-        'message' => 'Ürün favorilere eklendi',
-        'is_favorite' => true
+        'message' => 'Veritabanı hatası: ' . $e->getMessage()
     ]);
 }
 

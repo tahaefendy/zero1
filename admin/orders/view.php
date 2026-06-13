@@ -284,6 +284,7 @@ include __DIR__ . '/../includes/header.php';
                                 <option value="shipped" <?php echo $order['status'] === 'shipped' ? 'selected' : ''; ?>>🚚 Kargoda</option>
                                 <option value="delivered" <?php echo $order['status'] === 'delivered' ? 'selected' : ''; ?>>✅ Teslim Edildi</option>
                                 <option value="cancelled" <?php echo $order['status'] === 'cancelled' ? 'selected' : ''; ?>>❌ İptal</option>
+                                <option value="refunded" <?php echo $order['status'] === 'refunded' ? 'selected' : ''; ?>>↩️ İade Edildi</option>
                             </select>
                         </div>
 
@@ -359,10 +360,10 @@ include __DIR__ . '/../includes/header.php';
                     <?php
                     // Adres bilgisini parse et (JSON veya string olabilir)
                     $addressData = null;
-                    $addressText = $order['shipping_address'];
+                    $addressText = $order['shipping_address'] ?? '';
                     
                     // JSON formatında mı kontrol et
-                    if (strpos($addressText, '{') === 0) {
+                    if (!empty($addressText) && strpos($addressText, '{') === 0) {
                         $addressData = json_decode($addressText, true);
                     }
                     

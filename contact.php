@@ -86,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Site ayarlarından iletişim bilgilerini çek
 $db = Database::getInstance();
 $site_email = $db->fetch("SELECT setting_value FROM site_settings WHERE setting_key = 'site_email'")['setting_value'] ?? 'info@zero1.com';
-$whatsapp_number = $db->fetch("SELECT setting_value FROM site_settings WHERE setting_key = 'whatsapp_number'")['setting_value'] ?? '905469758455';
+$whatsapp_number = $db->fetch("SELECT setting_value FROM site_settings WHERE setting_key = 'whatsapp_number'")['setting_value'] ?? '905059773508';
 $working_hours = $db->fetch("SELECT setting_value FROM site_settings WHERE setting_key = 'working_hours'")['setting_value'] ?? 'Pazartesi - Cuma: 09:00 - 18:00\nCumartesi: 10:00 - 16:00';
 
 // Sayfa içeriği

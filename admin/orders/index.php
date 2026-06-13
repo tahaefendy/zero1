@@ -82,6 +82,7 @@ include __DIR__ . '/../includes/header.php';
                     <option value="shipped" <?php echo $status === 'shipped' ? 'selected' : ''; ?>>Kargoda</option>
                     <option value="delivered" <?php echo $status === 'delivered' ? 'selected' : ''; ?>>Teslim Edildi</option>
                     <option value="cancelled" <?php echo $status === 'cancelled' ? 'selected' : ''; ?>>İptal</option>
+                    <option value="refunded" <?php echo $status === 'refunded' ? 'selected' : ''; ?>>İade</option>
                 </select>
             </div>
             <div class="filter-group">

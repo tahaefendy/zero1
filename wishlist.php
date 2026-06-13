@@ -154,7 +154,7 @@ function removeFromWishlist(productId, buttonElement) {
     }
     
     // AJAX ile favoriden çıkarma işlemi
-    fetch('/zero1/api/wishlist/toggle.php', {
+    fetch('<?php echo url('api/wishlist/toggle.php'); ?>', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',

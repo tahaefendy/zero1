@@ -22,14 +22,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $db->beginTransaction();
         
+        // Boolean ayarları bul ve güncelle (POST'ta gönderilmeyenler 0 olacak)
+        $boolean_settings = $db->fetchAll("SELECT setting_key FROM site_settings WHERE setting_type = 'boolean'");
+        foreach ($boolean_settings as $bool_setting) {
+            $key = $bool_setting['setting_key'];
+            $value = isset($_POST['settings'][$key]) ? '1' : '0';
+            $db->query("UPDATE site_settings SET setting_value = ? WHERE setting_key = ?", [$value, $key]);
+        }
+
         foreach ($_POST['settings'] as $key => $value) {
             $setting = $db->fetch("SELECT setting_type FROM site_settings WHERE setting_key = ?", [$key]);
-            if ($setting) {
-                // Boolean değerleri düzelt
-                if ($setting['setting_type'] === 'boolean') {
-                    $value = isset($_POST['settings'][$key]) ? '1' : '0';
-                }
-                
+            if ($setting && $setting['setting_type'] !== 'boolean') {
                 $db->query("UPDATE site_settings SET setting_value = ? WHERE setting_key = ?", [$value, $key]);
             }
         }
@@ -93,6 +96,7 @@ include __DIR__ . '/../includes/header.php';
                 </label>
                 <?php elseif ($setting['setting_type'] === 'number'): ?>
                 <input type="number" 
+                       step="0.01"
                        id="setting_<?php echo e($setting['setting_key']); ?>"
                        name="settings[<?php echo e($setting['setting_key']); ?>]" 
                        value="<?php echo e($setting['setting_value']); ?>" 

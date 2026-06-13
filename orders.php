@@ -67,6 +67,7 @@ foreach ($orders as &$order) {
         $item['has_review'] = $existingReview ? true : false;
         $item['review'] = $existingReview;
     }
+    unset($item);
     
     $order['items'] = $orderItems;
     
@@ -109,6 +110,272 @@ foreach ($orders as &$order) {
 $pageTitle = 'Siparişlerim';
 include __DIR__ . '/views/layouts/header.php';
 ?>
+
+<style>
+/* Modern, Zero1 Dark theme aligned review button design */
+.btn-review-add {
+    background: linear-gradient(135deg, #cc3636 0%, #8b1f1f 100%) !important;
+    border: none !important;
+    color: #ffffff !important;
+    padding: 8px 18px !important;
+    border-radius: 8px !important;
+    cursor: pointer !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    box-shadow: 0 4px 15px rgba(204, 54, 54, 0.25) !important;
+    outline: none !important;
+    text-transform: none !important;
+}
+.btn-review-add:hover {
+    transform: translateY(-2px) !important;
+    box-shadow: 0 6px 20px rgba(204, 54, 54, 0.45) !important;
+    filter: brightness(1.1) !important;
+}
+.btn-review-add i {
+    font-size: 12px !important;
+    color: #ffffff !important;
+}
+.btn-review-edit {
+    background: rgba(255, 255, 255, 0.05) !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    color: #e5e7eb !important;
+    padding: 8px 18px !important;
+    border-radius: 8px !important;
+    cursor: pointer !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    outline: none !important;
+}
+.btn-review-edit:hover {
+    background: rgba(255, 255, 255, 0.1) !important;
+    border-color: rgba(255, 255, 255, 0.2) !important;
+    color: #ffffff !important;
+    transform: translateY(-2px) !important;
+}
+.order-item-review {
+    display: flex !important;
+    align-items: center !important;
+    gap: 12px !important;
+    margin-top: 12px !important;
+}
+
+/* Modal styles fallback */
+.review-modal {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    background: rgba(0, 0, 0, 0.8) !important;
+    backdrop-filter: blur(10px) !important;
+    display: none;
+    align-items: center !important;
+    justify-content: center !important;
+    z-index: 999999 !important;
+    opacity: 0 !important;
+    transition: opacity 0.3s ease !important;
+}
+.review-modal.active {
+    display: flex !important;
+    opacity: 1 !important;
+}
+.review-modal-content {
+    background: #111625 !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 24px !important;
+    padding: 35px !important;
+    width: 90% !important;
+    max-width: 500px !important;
+    position: relative !important;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5) !important;
+    transform: scale(0.9) !important;
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+}
+.review-modal.active .review-modal-content {
+    transform: scale(1) !important;
+}
+
+/* Modal Header styling */
+.review-modal-header {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    margin-bottom: 25px !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    padding-bottom: 15px !important;
+}
+.review-modal-header h3 {
+    font-size: 20px !important;
+    font-weight: 700 !important;
+    color: #ffffff !important;
+    margin: 0 !important;
+}
+.review-modal-close {
+    background: rgba(255, 255, 255, 0.05) !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    color: #9ca3af !important;
+    font-size: 22px !important;
+    cursor: pointer !important;
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 50% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    transition: all 0.2s ease !important;
+    line-height: 1 !important;
+}
+.review-modal-close:hover {
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #ffffff !important;
+    transform: rotate(90deg) !important;
+}
+
+/* Form groups and labels */
+.review-form-group {
+    margin-bottom: 22px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+}
+.review-form-group label {
+    display: block !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    color: #e5e7eb !important;
+    margin-bottom: 8px !important;
+    text-align: left !important;
+}
+
+/* Star rating styling */
+.star-rating {
+    display: flex !important;
+    gap: 8px !important;
+    font-size: 32px !important;
+    line-height: 1 !important;
+    margin-bottom: 5px !important;
+}
+.star-rating .star {
+    color: #4b5563 !important;
+    cursor: pointer !important;
+    transition: all 0.2s ease !important;
+    user-select: none !important;
+}
+.star-rating .star:hover {
+    transform: scale(1.2) !important;
+}
+.star-rating .star.active {
+    color: #fbbf24 !important;
+    text-shadow: 0 0 10px rgba(251, 191, 36, 0.3) !important;
+}
+
+/* Inputs and textareas styling */
+.review-form-group input[type="text"],
+.review-form-group textarea {
+    width: 100% !important;
+    background: rgba(255, 255, 255, 0.03) !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 10px !important;
+    padding: 12px 16px !important;
+    color: #ffffff !important;
+    font-family: inherit !important;
+    font-size: 14.5px !important;
+    transition: all 0.2s ease !important;
+    box-sizing: border-box !important;
+}
+.review-form-group input[type="text"]:focus,
+.review-form-group textarea:focus {
+    border-color: #cc3636 !important;
+    background: rgba(255, 255, 255, 0.05) !important;
+    outline: none !important;
+    box-shadow: 0 0 0 3px rgba(204, 54, 54, 0.15) !important;
+}
+.review-form-group textarea {
+    resize: vertical !important;
+    min-height: 100px !important;
+}
+
+/* Checkbox styling */
+.review-checkbox-label {
+    display: flex !important;
+    align-items: center !important;
+    gap: 10px !important;
+    cursor: pointer !important;
+    font-size: 14px !important;
+    color: #d1d5db !important;
+    user-select: none !important;
+    text-align: left !important;
+}
+.review-checkbox-label input[type="checkbox"] {
+    accent-color: #cc3636 !important;
+    width: 16px !important;
+    height: 16px !important;
+    cursor: pointer !important;
+    margin: 0 !important;
+}
+.review-checkbox-hint {
+    display: block !important;
+    font-size: 12px !important;
+    color: #9ca3af !important;
+    margin-top: 6px !important;
+    padding-left: 26px !important;
+    text-align: left !important;
+    line-height: 1.4 !important;
+}
+
+/* Actions styling */
+.review-form-actions {
+    display: flex !important;
+    gap: 15px !important;
+    margin-top: 30px !important;
+    width: 100% !important;
+}
+.btn-review-cancel,
+.btn-review-submit {
+    flex: 1 !important;
+    padding: 13px !important;
+    border-radius: 10px !important;
+    font-size: 14.5px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    transition: all 0.2s ease !important;
+    border: none !important;
+    text-align: center !important;
+    outline: none !important;
+    display: block !important;
+}
+.btn-review-cancel {
+    background: rgba(255, 255, 255, 0.05) !important;
+    color: #d1d5db !important;
+}
+.btn-review-cancel:hover {
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #ffffff !important;
+}
+.btn-review-submit {
+    background: linear-gradient(135deg, #cc3636 0%, #8b1f1f 100%) !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 15px rgba(204, 54, 54, 0.2) !important;
+}
+.btn-review-submit:hover {
+    transform: translateY(-1px) !important;
+    box-shadow: 0 6px 20px rgba(204, 54, 54, 0.35) !important;
+    filter: brightness(1.1) !important;
+}
+.btn-review-submit:disabled {
+    opacity: 0.6 !important;
+    cursor: not-allowed !important;
+    transform: none !important;
+}
+</style>
 
 <section class="orders-section">
     <div class="container">
@@ -174,6 +441,15 @@ include __DIR__ . '/views/layouts/header.php';
                                 </div>
                                 <?php endif; ?>
                             </div>
+                            <div class="order-products-summary-text" style="flex: 1; margin: 0 30px; font-size: 13px; color: #a0a0a0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;">
+                                <?php 
+                                $summary = [];
+                                foreach ($order['items'] as $item) {
+                                    $summary[] = e($item['product_name']) . ' (' . $item['quantity'] . ' Adet)';
+                                }
+                                echo implode(', ', $summary);
+                                ?>
+                            </div>
                             <div class="order-total-preview">
                                 <span class="order-total-label">Toplam:</span>
                                 <span class="order-total-amount">₺<?php echo number_format($order['total_amount'], 2, ',', '.'); ?></span>
@@ -231,11 +507,18 @@ include __DIR__ . '/views/layouts/header.php';
                                                         <span class="review-status-badge">
                                                             <i class="fas fa-check-circle"></i> Yorumunuz Yapıldı
                                                         </span>
-                                                        <button class="btn-review-edit" onclick="openReviewModal(<?php echo $item['product_id']; ?>, <?php echo $order['id']; ?>, <?php echo $item['review']['rating']; ?>, '<?php echo e(addslashes($item['review']['comment'])); ?>', <?php echo $item['review']['is_anonymous'] ?? 0; ?>)">
+                                                        <button class="btn-review-edit" 
+                                                                data-product-id="<?php echo $item['product_id']; ?>" 
+                                                                data-order-id="<?php echo $order['id']; ?>" 
+                                                                data-rating="<?php echo $item['review']['rating']; ?>" 
+                                                                data-comment="<?php echo e($item['review']['comment']); ?>" 
+                                                                data-anonymous="<?php echo $item['review']['is_anonymous'] ?? 0; ?>">
                                                             <span><i class="fas fa-edit"></i> Yorumu Düzenle</span>
                                                         </button>
                                                     <?php else: ?>
-                                                        <button class="btn-review-add" onclick="openReviewModal(<?php echo $item['product_id']; ?>, <?php echo $order['id']; ?>)">
+                                                        <button class="btn-review-add" 
+                                                                data-product-id="<?php echo $item['product_id']; ?>" 
+                                                                data-order-id="<?php echo $order['id']; ?>">
                                                             <span><i class="fas fa-star"></i> Yorum Yap</span>
                                                         </button>
                                                     <?php endif; ?>
@@ -432,41 +715,67 @@ function openReviewModal(productId, orderId, rating = 0, comment = '', isAnonymo
     currentRating = rating;
     updateStarDisplay(rating);
     
-    document.getElementById('reviewModal').style.display = 'flex';
+    const modal = document.getElementById('reviewModal');
+    modal.style.display = 'flex';
+    setTimeout(() => {
+        modal.classList.add('active');
+    }, 10);
     document.body.style.overflow = 'hidden';
 }
 
 function closeReviewModal() {
-    document.getElementById('reviewModal').style.display = 'none';
+    const modal = document.getElementById('reviewModal');
+    modal.classList.remove('active');
+    setTimeout(() => {
+        modal.style.display = 'none';
+    }, 300);
     document.body.style.overflow = '';
     document.getElementById('reviewForm').reset();
     currentRating = 0;
     updateStarDisplay(0);
 }
 
-// Yıldız seçimi
-document.addEventListener('DOMContentLoaded', function() {
-    const stars = document.querySelectorAll('.star');
-    stars.forEach(star => {
-        star.addEventListener('click', function() {
-            currentRating = parseInt(this.dataset.rating);
-            document.getElementById('review_rating').value = currentRating;
-            updateStarDisplay(currentRating);
-        });
-        
-        star.addEventListener('mouseenter', function() {
-            const hoverRating = parseInt(this.dataset.rating);
-            updateStarDisplay(hoverRating);
-        });
-    });
+// Yıldız seçimi ve Buton Tıklamaları
+document.addEventListener('click', function(e) {
+    const btnAdd = e.target.closest('.btn-review-add');
+    const btnEdit = e.target.closest('.btn-review-edit');
     
-    const starRating = document.getElementById('starRating');
-    if (starRating) {
-        starRating.addEventListener('mouseleave', function() {
-            updateStarDisplay(currentRating);
-        });
+    if (btnAdd) {
+        e.preventDefault();
+        const productId = btnAdd.dataset.productId;
+        const orderId = btnAdd.dataset.orderId;
+        openReviewModal(productId, orderId);
+    } else if (btnEdit) {
+        e.preventDefault();
+        const productId = btnEdit.dataset.productId;
+        const orderId = btnEdit.dataset.orderId;
+        const rating = parseInt(btnEdit.dataset.rating) || 0;
+        const comment = btnEdit.dataset.comment || '';
+        const anonymous = parseInt(btnEdit.dataset.anonymous) || 0;
+        openReviewModal(productId, orderId, rating, comment, anonymous);
     }
 });
+
+const stars = document.querySelectorAll('.star');
+stars.forEach(star => {
+    star.addEventListener('click', function() {
+        currentRating = parseInt(this.dataset.rating);
+        document.getElementById('review_rating').value = currentRating;
+        updateStarDisplay(currentRating);
+    });
+    
+    star.addEventListener('mouseenter', function() {
+        const hoverRating = parseInt(this.dataset.rating);
+        updateStarDisplay(hoverRating);
+    });
+});
+
+const starRating = document.getElementById('starRating');
+if (starRating) {
+    starRating.addEventListener('mouseleave', function() {
+        updateStarDisplay(currentRating);
+    });
+}
 
 function updateStarDisplay(rating) {
     const stars = document.querySelectorAll('.star');

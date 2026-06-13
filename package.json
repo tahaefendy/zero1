@@ -1,0 +1,24 @@
+{
+  "name": "zero1",
+  "version": "1.0.0",
+  "description": "Modern ve güvenilir bir e-ticaret platformu. Ayakkabı ve kıyafet ürünleri üzerine odaklanmış, ileride genişletilebilir yapıda tasarlanmıştır.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tahasaid0/zero1.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/tahasaid0/zero1/issues"
+  },
+  "homepage": "https://github.com/tahasaid0/zero1#readme",
+  "devDependencies": {
+    "@testsprite/testsprite-mcp": "^0.0.38"
+  }
+}

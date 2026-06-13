@@ -29,9 +29,9 @@ RewriteCond %{REQUEST_FILENAME}\.php -f
 RewriteRule ^(.*)$ $1.php [L]
 
 # Public klasörüne erişimi koru
-RewriteCond %{REQUEST_URI} ^/zero1/public/
+RewriteCond %{REQUEST_URI} ^/public/
 RewriteRule ^ - [L]
 
 # Error sayfaları
-ErrorDocument 404 /zero1/views/errors/404.php
+ErrorDocument 404 /views/errors/404.php
 

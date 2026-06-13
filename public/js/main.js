@@ -176,7 +176,7 @@ document.addEventListener('DOMContentLoaded', function() {
 // Sepet işlemleri
 function addToCart(productId, quantity = 1) {
     // AJAX ile sepete ekleme işlemi
-    fetch('/zero1/api/cart/add.php', {
+    fetch(window.baseUrl + '/api/cart/add.php', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -208,7 +208,7 @@ function addToCart(productId, quantity = 1) {
 
 // Sepet badge güncelle
 function updateCartBadge() {
-    fetch('/zero1/api/cart/count.php')
+    fetch(window.baseUrl + '/api/cart/count.php')
         .then(response => response.json())
         .then(data => {
             const badge = document.querySelector('.icon-link[href*="cart"] .badge');
@@ -270,13 +270,13 @@ function addToWishlist(productId) {
         showNotification('Favorilere eklemek için giriş yapmanız gerekmektedir', 'warning');
         // Giriş sayfasına yönlendir
         setTimeout(() => {
-            window.location.href = '/zero1/login';
+            window.location.href = window.baseUrl + '/login';
         }, 1500);
         return;
     }
     
     // AJAX ile favori ekleme/çıkarma işlemi
-    fetch('/zero1/api/wishlist/toggle.php', {
+    fetch(window.baseUrl + '/api/wishlist/toggle.php', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -296,7 +296,7 @@ function addToWishlist(productId) {
             if (data.requires_login) {
                 showNotification(data.message, 'warning');
                 setTimeout(() => {
-                    window.location.href = '/zero1/login';
+                    window.location.href = window.baseUrl + '/login';
                 }, 1500);
             } else {
                 showNotification(data.message || 'Bir hata oluştu', 'error');
@@ -334,7 +334,7 @@ function checkWishlistStatus(productId) {
         return;
     }
     
-    fetch(`/zero1/api/wishlist/check.php?product_id=${productId}`)
+    fetch(window.baseUrl + `/api/wishlist/check.php?product_id=${productId}`)
         .then(response => response.json())
         .then(data => {
             if (data.success && data.is_favorite) {
@@ -379,7 +379,7 @@ function loadCartItems() {
     `;
     cartFooter.style.display = 'none';
     
-    fetch('/zero1/api/cart/items.php')
+    fetch(window.baseUrl + '/api/cart/items.php')
         .then(response => response.json())
         .then(data => {
             if (data.success) {
@@ -433,7 +433,7 @@ function renderCartItems(items, total) {
         
         return `
             <div class="cart-item">
-                <img src="${item.image_url}" alt="${item.name}" class="cart-item-image" onerror="this.src='/zero1/public/images/no-image.svg'">
+                <img src="${item.image_url}" alt="${item.name}" class="cart-item-image" onerror="this.src='${window.baseUrl}/public/images/no-image.svg'">
                 <div class="cart-item-details">
                     <h3 class="cart-item-name">${item.name}</h3>
                     ${attributeText ? `<div class="cart-item-attributes">${attributeText}</div>` : ''}
@@ -467,7 +467,7 @@ function updateCartItemQuantity(cartId, quantity) {
     quantity = parseInt(quantity);
     if (quantity < 1) quantity = 1;
     
-    fetch('/zero1/api/cart/update.php', {
+    fetch(window.baseUrl + '/api/cart/update.php', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -497,7 +497,7 @@ function removeCartItem(cartId) {
         return;
     }
     
-    fetch('/zero1/api/cart/remove.php', {
+    fetch(window.baseUrl + '/api/cart/remove.php', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -814,3 +814,102 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
+// ========================================
+// ARAMA ÖNERİLERİ (AUTOCOMPLETE)
+// ========================================
+document.addEventListener('DOMContentLoaded', function() {
+    const searchInput = document.querySelector('.search-bar input');
+    const searchForm = document.querySelector('.search-bar form');
+    
+    if (!searchInput) return;
+
+    // Öneri kutusunu oluştur
+    const suggestionsContainer = document.createElement('div');
+    suggestionsContainer.className = 'search-suggestions';
+    searchForm.appendChild(suggestionsContainer);
+
+    let debounceTimer;
+
+    searchInput.addEventListener('input', function() {
+        const query = this.value.trim();
+        
+        clearTimeout(debounceTimer);
+        
+        if (query.length < 2) {
+            suggestionsContainer.innerHTML = '';
+            suggestionsContainer.classList.remove('active');
+            return;
+        }
+
+        debounceTimer = setTimeout(() => {
+            fetch(window.baseUrl + `/api/products/search.php?q=${encodeURIComponent(query)}`)
+                .then(response => response.json())
+                .then(products => {
+                    if (products.length > 0) {
+                        suggestionsContainer.innerHTML = products.map(p => `
+                            <a href="${p.url}" class="suggestion-item">
+                                <img src="${p.image_url}" alt="${p.name}">
+                                <div class="suggestion-info">
+                                    <div class="suggestion-name">${p.name}</div>
+                                    <div class="suggestion-price">${p.price_formatted}</div>
+                                </div>
+                            </a>
+                        `).join('');
+                        suggestionsContainer.classList.add('active');
+                    } else {
+                        suggestionsContainer.innerHTML = '';
+                        suggestionsContainer.classList.remove('active');
+                    }
+                });
+        }, 300);
+    });
+
+    // Dışarı tıklandığında kapat
+    document.addEventListener('click', function(e) {
+        if (!searchForm.contains(e.target)) {
+            suggestionsContainer.classList.remove('active');
+        }
+    });
+});
+
+// ========================================
+// E-BÜLTEN ABONELİĞİ
+// ========================================
+document.addEventListener('DOMContentLoaded', function() {
+    const newsletterForm = document.getElementById('newsletterForm');
+    const newsletterStatus = document.getElementById('newsletterStatus');
+    
+    if (!newsletterForm) return;
+
+    newsletterForm.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        const email = document.getElementById('newsletterEmail').value;
+        const submitBtn = this.querySelector('button');
+        
+        submitBtn.disabled = true;
+        newsletterStatus.textContent = 'İşleniyor...';
+        newsletterStatus.className = 'newsletter-status';
+
+        fetch(window.baseUrl + '/api/newsletter/subscribe.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email })
+        })
+        .then(response => response.json())
+        .then(data => {
+            newsletterStatus.textContent = data.message;
+            newsletterStatus.className = 'newsletter-status ' + (data.success ? 'success' : 'error');
+            if (data.success) {
+                newsletterForm.reset();
+            }
+        })
+        .catch(() => {
+            newsletterStatus.textContent = 'Bir hata oluştu.';
+            newsletterStatus.className = 'newsletter-status error';
+        })
+        .finally(() => {
+            submitBtn.disabled = false;
+        });
+    });
+});

@@ -76,6 +76,7 @@ foreach ($cartItems as &$item) {
     // Görsel URL'ini düzenle
     $item['image_url'] = imageUrl($item['image'] ?? '');
 }
+unset($item);
 
 echo json_encode([
     'success' => true,

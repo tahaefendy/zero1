@@ -241,8 +241,52 @@ function secureUploadFile($file, $directory = 'products', $allowedTypes = ['imag
 
 // URL oluştur
 function url($path = '') {
-    $config = require __DIR__ . '/../config/app.php';
-    return rtrim($config['url'], '/') . '/' . ltrim($path, '/');
+    // Dinamik protokol tespiti
+    $protocol = 'http://';
+    if ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || 
+        (!empty($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT'] == 443) ||
+        (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') ||
+        (!empty($_SERVER['HTTP_X_FORWARDED_SSL']) && $_SERVER['HTTP_X_FORWARDED_SSL'] === 'on')) {
+        $protocol = 'https://';
+    }
+    
+    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    
+    // Alt klasör tespiti (APPROOT ve DOCUMENT_ROOT karşılaştırması)
+    $subDir = '';
+    if (defined('APPROOT') && isset($_SERVER['DOCUMENT_ROOT'])) {
+        $appRoot = str_replace('\\', '/', APPROOT);
+        $docRoot = str_replace('\\', '/', $_SERVER['DOCUMENT_ROOT']);
+        if (strpos($appRoot, $docRoot) === 0) {
+            $subDir = substr($appRoot, strlen($docRoot));
+        }
+    }
+    $subDir = rtrim(str_replace('\\', '/', $subDir), '/');
+    
+    // Alt klasörün tarayıcı URL yolunda (REQUEST_URI) gerçekten olup olmadığını doğrula
+    if ($subDir !== '') {
+        $requestUri = $_SERVER['REQUEST_URI'] ?? '';
+        $requestPath = parse_url($requestUri, PHP_URL_PATH) ?: '';
+        
+        // Eğer REQUEST_URI bu alt klasörle başlamıyorsa, bu bir virtual host yönlendirmesidir
+        if (strpos($requestPath, $subDir) !== 0) {
+            $subDir = '';
+        }
+    }
+    
+    $baseUrl = $protocol . $host . $subDir;
+    return $baseUrl . '/' . ltrim($path, '/');
+}
+
+// Site ayarlarını veritabanından çek
+function getSetting($key, $default = '') {
+    try {
+        $db = Database::getInstance();
+        $setting = $db->fetch("SELECT setting_value FROM site_settings WHERE setting_key = ?", [$key]);
+        return $setting ? $setting['setting_value'] : $default;
+    } catch (Exception $e) {
+        return $default;
+    }
 }
 
 // Para formatı

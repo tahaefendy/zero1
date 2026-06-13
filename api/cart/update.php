@@ -60,5 +60,92 @@ if ($quantity > $cartItem['stock_quantity']) {
 
 $db->query("UPDATE cart SET quantity = ? WHERE id = ?", [$quantity, $cartId]);
 
-echo json_encode(['success' => true, 'message' => 'Miktar güncellendi']);
+// Sepet toplamlarını yeniden hesapla
+if ($userId) {
+    $cartItems = $db->fetchAll(
+        "SELECT c.id, c.quantity, p.price, p.compare_price 
+         FROM cart c
+         INNER JOIN products p ON c.product_id = p.id
+         WHERE c.user_id = ?",
+        [$userId]
+    );
+} else {
+    $cartItems = $db->fetchAll(
+        "SELECT c.id, c.quantity, p.price, p.compare_price 
+         FROM cart c
+         INNER JOIN products p ON c.product_id = p.id
+         WHERE c.session_id = ? AND c.user_id IS NULL",
+        [$sessionId]
+    );
+}
+
+$subtotal = 0;
+$originalSubtotal = 0;
+$updatedItemSubtotal = 0;
+
+foreach ($cartItems as $item) {
+    $itemSubtotal = $item['price'] * $item['quantity'];
+    $subtotal += $itemSubtotal;
+    
+    if ($item['id'] === $cartId) {
+        $updatedItemSubtotal = $itemSubtotal;
+    }
+    
+    $originalPrice = $item['compare_price'] && $item['compare_price'] > $item['price'] 
+        ? $item['compare_price'] 
+        : $item['price'];
+    $originalSubtotal += $originalPrice * $item['quantity'];
+}
+
+$freeShippingThreshold = (float)getSetting('free_shipping_threshold', 2000);
+$remainingForFreeShipping = max(0, $freeShippingThreshold - $subtotal);
+
+$shippingCost = (float)getSetting('shipping_cost', 99.99);
+if ($subtotal >= $freeShippingThreshold) {
+    $shippingCost = 0;
+}
+
+$couponDiscount = 0;
+$appliedCoupon = $_SESSION['applied_coupon'] ?? null;
+
+if ($appliedCoupon) {
+    if ($subtotal >= $appliedCoupon['min_purchase']) {
+        if ($appliedCoupon['type'] === 'percentage') {
+            $couponDiscount = ($subtotal * $appliedCoupon['value']) / 100;
+        } else {
+            $couponDiscount = $appliedCoupon['value'];
+        }
+        $couponDiscount = min($couponDiscount, $subtotal);
+    } else {
+        unset($_SESSION['applied_coupon']);
+        $appliedCoupon = null;
+    }
+}
+
+$total = ($subtotal - $couponDiscount) + $shippingCost;
+$cartCount = count($cartItems);
+
+// Format money values helper for JSON
+function formatJsonMoney($amount) {
+    return '₺' . number_format($amount, 2, ',', '.');
+}
+
+echo json_encode([
+    'success' => true,
+    'message' => 'Miktar güncellendi',
+    'totals' => [
+        'item_subtotal' => formatJsonMoney($updatedItemSubtotal),
+        'subtotal' => formatJsonMoney($subtotal),
+        'original_subtotal' => formatJsonMoney($originalSubtotal),
+        'shipping_cost' => $shippingCost > 0 ? formatJsonMoney($shippingCost) : 'Ücretsiz',
+        'coupon_discount' => formatJsonMoney($couponDiscount),
+        'has_coupon' => $appliedCoupon ? true : false,
+        'coupon_code' => $appliedCoupon ? $appliedCoupon['code'] : '',
+        'total' => formatJsonMoney($total),
+        'cart_count' => $cartCount,
+        'remaining_free_shipping' => formatJsonMoney($remainingForFreeShipping),
+        'has_free_shipping' => $subtotal >= $freeShippingThreshold
+    ]
+]);
+
 

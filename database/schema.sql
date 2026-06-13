@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS users (
     phone VARCHAR(20),
     role ENUM('admin', 'customer') DEFAULT 'customer',
     status ENUM('active', 'inactive', 'banned') DEFAULT 'active',
+    email_notifications TINYINT(1) DEFAULT 0 COMMENT 'E-posta ile kampanya, duyuru, bilgilendirmelerden haberdar olmak',
+    whatsapp_notifications TINYINT(1) DEFAULT 0 COMMENT 'WhatsApp ile kampanya, sipariş, duyuru bilgilendirmelerinden haberdar olmak',
+    terms_accepted TINYINT(1) DEFAULT 0 COMMENT 'Üyelik koşullarını ve kişisel verilerin korunmasını kabul etme',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_email (email),
@@ -45,6 +48,8 @@ CREATE TABLE IF NOT EXISTS products (
     name VARCHAR(255) NOT NULL,
     slug VARCHAR(255) NOT NULL UNIQUE,
     description TEXT,
+    size_chart TEXT NULL,
+    specifications TEXT NULL,
     short_description VARCHAR(500),
     sku VARCHAR(100) UNIQUE,
     category_id INT NOT NULL,
@@ -73,6 +78,7 @@ CREATE TABLE IF NOT EXISTS product_images (
     image_path VARCHAR(255) NOT NULL,
     alt_text VARCHAR(255),
     sort_order INT DEFAULT 0,
+    color VARCHAR(100) NULL,
     is_primary BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
@@ -184,6 +190,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     product_id INT NOT NULL,
     user_id INT NOT NULL,
     order_id INT NULL, -- Sipariş verenler inceleme yapabilir
+    is_anonymous TINYINT(1) DEFAULT 0,
     rating INT NOT NULL CHECK (rating >= 1 AND rating <= 5),
     title VARCHAR(255),
     comment TEXT,
@@ -230,25 +237,22 @@ CREATE TABLE IF NOT EXISTS wishlist (
     INDEX idx_product (product_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Başlangıç kategorileri ekle
-INSERT INTO categories (name, slug, description, sort_order) VALUES
-('Ayakkabı', 'ayakkabi', 'Tüm ayakkabı modelleri', 1),
-('Kıyafet', 'kiyafet', 'Tüm kıyafet modelleri', 2);
-
--- Ayakkabı alt kategorileri
-INSERT INTO categories (name, slug, description, parent_id, sort_order) VALUES
-('Erkek Ayakkabı', 'erkek-ayakkabi', 'Erkek ayakkabı modelleri', 1, 1),
-('Kadın Ayakkabı', 'kadin-ayakkabi', 'Kadın ayakkabı modelleri', 1, 2),
-('Spor Ayakkabı', 'spor-ayakkabi', 'Spor ayakkabı modelleri', 1, 3);
-
--- Kıyafet alt kategorileri
-INSERT INTO categories (name, slug, description, parent_id, sort_order) VALUES
-('Erkek Kıyafet', 'erkek-kiyafet', 'Erkek kıyafet modelleri', 2, 1),
-('Kadın Kıyafet', 'kadin-kiyafet', 'Kadın kıyafet modelleri', 2, 2),
-('Çocuk Kıyafet', 'cocuk-kiyafet', 'Çocuk kıyafet modelleri', 2, 3);
+-- Şifre sıfırlama token'ları tablosu
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    token VARCHAR(255) NOT NULL UNIQUE,
+    expires_at TIMESTAMP NOT NULL,
+    used_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_token (token),
+    INDEX idx_user (user_id),
+    INDEX idx_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Admin kullanıcı ekle (şifre: admin123)
 -- Şifre: password_hash('admin123', PASSWORD_DEFAULT) ile oluşturulmuştur
 INSERT INTO users (email, password, first_name, last_name, role, status) VALUES
-('admin@zero1.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'Admin', 'User', 'admin', 'active');
+('admin@zero1.com', '$2y$10$a0cLLk1oiqfcWE25k9qtDO0qL3Q7LjLxKMJweHGrPH87yBDHwgwTi', 'Admin', 'User', 'admin', 'active');
 

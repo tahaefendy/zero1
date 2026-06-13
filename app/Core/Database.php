@@ -14,10 +14,16 @@ class Database
     public function __construct()
     {
         // Set DSN
-        $dsn = 'mysql:host=' . $this->host . ';dbname=' . $this->dbname;
+        $host = $this->host;
+        $port = '';
+        if (strpos($host, ':') !== false) {
+            list($host, $port) = explode(':', $host);
+        }
+        $dsn = 'mysql:host=' . $host . ';' . ($port ? 'port=' . $port . ';' : '') . 'dbname=' . $this->dbname;
         $options = array(
             PDO::ATTR_PERSISTENT => true,
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::MYSQL_ATTR_USE_BUFFERED_QUERY => true
         );
 
         // Create PDO instance

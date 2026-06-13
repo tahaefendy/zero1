@@ -117,12 +117,21 @@ $reviews = $db->fetchAll("
 ", array_merge($params, [(int)$perPage, (int)$offset]));
 
 // İstatistikler
+$statsData = $db->fetch("
+    SELECT 
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending,
+        SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved,
+        SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected
+    FROM reviews
+");
 $stats = [
-    'total' => $db->fetch("SELECT COUNT(*) as count FROM reviews")['count'],
-    'pending' => $db->fetch("SELECT COUNT(*) as count FROM reviews WHERE status = 'pending'")['count'],
-    'approved' => $db->fetch("SELECT COUNT(*) as count FROM reviews WHERE status = 'approved'")['count'],
-    'rejected' => $db->fetch("SELECT COUNT(*) as count FROM reviews WHERE status = 'rejected'")['count']
+    'total' => (int)($statsData['total'] ?? 0),
+    'pending' => (int)($statsData['pending'] ?? 0),
+    'approved' => (int)($statsData['approved'] ?? 0),
+    'rejected' => (int)($statsData['rejected'] ?? 0)
 ];
+
 
 include __DIR__ . '/../includes/header.php';
 ?>
@@ -213,6 +222,7 @@ include __DIR__ . '/../includes/header.php';
                 <i class="fas fa-check"></i> Uygula
             </button>
         </div>
+    </form>
 
         <!-- Yorum Listesi -->
         <div class="card">
@@ -242,7 +252,7 @@ include __DIR__ . '/../includes/header.php';
                             <?php foreach ($reviews as $review): ?>
                             <tr>
                                 <td>
-                                    <input type="checkbox" name="review_ids[]" value="<?php echo $review['id']; ?>" class="review-checkbox">
+                                    <input type="checkbox" name="review_ids[]" value="<?php echo $review['id']; ?>" class="review-checkbox" form="bulkForm">
                                 </td>
                                 <td>
                                     <div style="display: flex; align-items: center; gap: 10px;">
@@ -357,7 +367,6 @@ include __DIR__ . '/../includes/header.php';
                 <?php endif; ?>
             </div>
         </div>
-    </form>
 </div>
 
 <script>

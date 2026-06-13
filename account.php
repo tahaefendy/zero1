@@ -743,9 +743,70 @@ include __DIR__ . '/views/layouts/header.php';
         </div>
     </div>
 </div>
-
 <script>
+// JSON dosyası URL'i (API Yedeği ile)
 const turkiyeIllerIlcelerUrl = '<?php echo url("public/data/turkiye-iller-ilceler.json"); ?>';
+
+function fetchCitiesAndDistricts() {
+    return fetch('https://turkiyeapi.dev/api/v1/provinces')
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('API HTTP Error: ' + response.status);
+            }
+            return response.json();
+        })
+        .then(res => {
+            if (res.status === 'OK' && res.data) {
+                const iller = res.data.map(il => ({
+                    id: il.id,
+                    il_adi: il.name,
+                    ilceler: Array.isArray(il.districts)
+                        ? il.districts.map(d => d.name)
+                        : []
+                }));
+                // Türkçe harflere duyarlı alfabetik sıralama (Ç, Ğ, İ, Ö, Ş, Ü dahil)
+                iller.sort((a, b) => a.il_adi.localeCompare(b.il_adi, 'tr', { sensitivity: 'base' }));
+                return { iller };
+            }
+            throw new Error('API status is not OK');
+        })
+        .catch(err => {
+            console.warn('Turkey API connection failed, falling back to local JSON:', err);
+            return fetch(turkiyeIllerIlcelerUrl)
+                .then(response => response.json())
+                .then(localData => {
+                    // Veriyi normalize et (hem doğrudan dizi hem de iller key'li obje yapısını destekler)
+                    let rawList = [];
+                    if (Array.isArray(localData)) {
+                        rawList = localData;
+                    } else if (localData && Array.isArray(localData.iller)) {
+                        rawList = localData.iller;
+                    }
+                    
+                    const iller = rawList.map(il => {
+                        let normalisedDistricts = [];
+                        if (Array.isArray(il.ilceler)) {
+                            normalisedDistricts = il.ilceler.map(d => {
+                                if (typeof d === 'string') return d;
+                                if (d && typeof d === 'object') {
+                                    return d.ilce_adi || d.name || String(d);
+                                }
+                                return String(d);
+                            });
+                        }
+                        return {
+                            id: il.id,
+                            il_adi: il.il_adi || il.name || '',
+                            ilceler: normalisedDistricts
+                        };
+                    });
+                    
+                    // Türkçe harflere duyarlı alfabetik sıralama (Ç, Ğ, İ, Ö, Ş, Ü dahil)
+                    iller.sort((a, b) => a.il_adi.localeCompare(b.il_adi, 'tr', { sensitivity: 'base' }));
+                    return { iller };
+                });
+        });
+}
 
 function togglePassword(inputId) {
     const input = document.getElementById(inputId);
@@ -783,8 +844,7 @@ function loadCitiesAndDistricts() {
     const savedDistrict = '<?php echo e($editingAddress["district"] ?? ""); ?>';
     
     // JSON dosyasını yükle
-    fetch(turkiyeIllerIlcelerUrl)
-        .then(response => response.json())
+    fetchCitiesAndDistricts()
         .then(data => {
             // İlleri dropdown'a ekle
             data.iller.forEach(il => {
@@ -826,8 +886,7 @@ function loadDistrictsForCity(cityName, selectedDistrict = '') {
     
     if (!citySelect || !districtSelect) return;
     
-    fetch(turkiyeIllerIlcelerUrl)
-        .then(response => response.json())
+    fetchCitiesAndDistricts()
         .then(data => {
             const selectedCity = data.iller.find(il => il.il_adi === cityName);
             

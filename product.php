@@ -343,6 +343,16 @@ include __DIR__ . '/views/layouts/header.php';
                             <i class="far fa-star"></i>
                         </button>
                     </div>
+                    <div class="product-whatsapp-ask mt-3">
+                        <?php 
+                        $whatsappMsg = "Merhaba, " . $product['name'] . " (" . url('product/' . $product['slug']) . ") ürünü hakkında bilgi almak istiyorum.";
+                        $whatsappUrl = "https://wa.me/" . e(getSetting('whatsapp_number', '905059773508')) . "?text=" . urlencode($whatsappMsg);
+                        ?>
+                        <a href="<?php echo $whatsappUrl; ?>" target="_blank" class="btn btn-whatsapp-ask">
+                            <i class="fab fa-whatsapp"></i>
+                            <span>WhatsApp ile Soru Sor</span>
+                        </a>
+                    </div>
                 </div>
 
             </div>

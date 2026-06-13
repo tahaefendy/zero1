@@ -172,7 +172,7 @@ include __DIR__ . '/views/layouts/header.php';
                 </div>
                 <div class="toolbar-actions">
                     <button class="filter-toggle-btn" onclick="toggleFilters()" aria-label="Filtreleri Göster/Gizle">
-                        <i class="fas fa-filter"></i> Filtrele
+                        <i class="fas fa-filter"></i> <span>Filtrele</span>
                     </button>
                     <div class="sort-dropdown">
                         <select id="sortSelect" onchange="applySort(this.value)">

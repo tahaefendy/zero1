@@ -14,6 +14,11 @@ if (!isset($_SESSION['session_id'])) {
 }
 $sessionId = $_SESSION['session_id'];
 
+// Sipariş numarasını önden oluştur (havale açıklamasında gösterebilmek için)
+if (!isset($_SESSION['checkout_order_number'])) {
+    $_SESSION['checkout_order_number'] = 'ORD-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -8));
+}
+
 // Kullanıcı ID'si (giriş yapmışsa)
 $userId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
 $isGuest = !isLoggedIn();
@@ -82,14 +87,16 @@ foreach ($cartItems as &$item) {
     
     $item['image_url'] = imageUrl($item['image'] ?? '');
 }
+unset($item);
 
-$freeShippingThreshold = 2000;
-$shippingCost = $subtotal >= $freeShippingThreshold ? 0 : 99.99;
+$freeShippingThreshold = (float)getSetting('free_shipping_threshold', 2000);
+$shippingCost = $subtotal >= $freeShippingThreshold ? 0 : (float)getSetting('shipping_cost', 99.99);
 $total = $subtotal + $shippingCost;
 
 // Kullanıcı bilgilerini al (giriş yapmışsa)
 $user = null;
 $savedAddresses = [];
+$defaultAddress = null;
 if ($userId) {
     $user = $db->fetch(
         "SELECT first_name, last_name, email, phone FROM users WHERE id = ?",
@@ -112,108 +119,136 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['step']) && $_POST['step'] == 1) {
         // CSRF token kontrolü
         checkCsrfToken();
-        // Adres bilgileri doğrulama
-        $addressData = [
-            'title' => trim($_POST['title'] ?? ''),
-            'first_name' => trim($_POST['first_name'] ?? ''),
-            'last_name' => trim($_POST['last_name'] ?? ''),
-            'phone' => trim($_POST['phone'] ?? ''),
-            'email' => trim($_POST['email'] ?? ''),
-            'address_line1' => trim($_POST['address_line1'] ?? ''),
-            'address_line2' => trim($_POST['address_line2'] ?? ''),
-            'city' => trim($_POST['city'] ?? ''),
-            'district' => trim($_POST['district'] ?? ''),
-            'postal_code' => trim($_POST['postal_code'] ?? ''),
-            'country' => trim($_POST['country'] ?? 'Türkiye'),
-        ];
         
-        // Validasyon
-        if (empty($addressData['first_name'])) {
-            $errors['first_name'] = 'Ad alanı zorunludur.';
-        } elseif (strlen($addressData['first_name']) > 50) {
-            $errors['first_name'] = 'Ad en fazla 50 karakter olabilir.';
-        } elseif (!preg_match('/^[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+$/u', $addressData['first_name'])) {
-            $errors['first_name'] = 'Ad sadece harf içerebilir.';
-        }
+        $selectedAddressId = $_POST['selected_address_id'] ?? '';
         
-        if (empty($addressData['last_name'])) {
-            $errors['last_name'] = 'Soyad alanı zorunludur.';
-        } elseif (strlen($addressData['last_name']) > 50) {
-            $errors['last_name'] = 'Soyad en fazla 50 karakter olabilir.';
-        } elseif (!preg_match('/^[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+$/u', $addressData['last_name'])) {
-            $errors['last_name'] = 'Soyad sadece harf içerebilir.';
-        }
-        
-        if ($isGuest && empty($addressData['email'])) {
-            $errors['email'] = 'E-posta alanı zorunludur.';
-        } elseif ($isGuest && !filter_var($addressData['email'], FILTER_VALIDATE_EMAIL)) {
-            $errors['email'] = 'Geçerli bir e-posta adresi giriniz.';
-        } elseif ($isGuest && strlen($addressData['email']) > 100) {
-            $errors['email'] = 'E-posta en fazla 100 karakter olabilir.';
-        }
-        
-        if (empty($addressData['phone'])) {
-            $errors['phone'] = 'Telefon alanı zorunludur.';
-        } elseif (!preg_match('/^[0-9\s\+\-\(\)]+$/', $addressData['phone'])) {
-            $errors['phone'] = 'Geçerli bir telefon numarası giriniz.';
-        } elseif (strlen($addressData['phone']) > 15) {
-            $errors['phone'] = 'Telefon numarası en fazla 15 karakter olabilir.';
-        }
-        
-        if (empty($addressData['address_line1'])) {
-            $errors['address_line1'] = 'Adres satırı 1 zorunludur.';
-        } elseif (strlen($addressData['address_line1']) > 255) {
-            $errors['address_line1'] = 'Adres en fazla 255 karakter olabilir.';
-        }
-        
-        if (!empty($addressData['address_line2']) && strlen($addressData['address_line2']) > 255) {
-            $errors['address_line2'] = 'Adres satırı 2 en fazla 255 karakter olabilir.';
-        }
-        
-        if (!empty($addressData['title']) && strlen($addressData['title']) > 50) {
-            $errors['title'] = 'Adres başlığı en fazla 50 karakter olabilir.';
-        }
-        
-        if (!empty($addressData['postal_code']) && !preg_match('/^[0-9]{5}$/', $addressData['postal_code'])) {
-            $errors['postal_code'] = 'Posta kodu 5 haneli rakam olmalıdır.';
-        }
-        
-        if (empty($addressData['city'])) {
-            $errors['city'] = 'Şehir alanı zorunludur.';
-        }
-        
-        if (empty($addressData['district'])) {
-            $errors['district'] = 'İlçe alanı zorunludur.';
-        }
-        
-        if (empty($errors)) {
-            // Adresi kaydet (sadece giriş yapmış kullanıcılar için)
-            if ($userId) {
-                $isDefault = empty($savedAddresses) ? 1 : 0;
-                
-                $db->query(
-                    "INSERT INTO addresses (user_id, title, first_name, last_name, phone, address_line1, address_line2, city, district, postal_code, country, is_default) 
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        $userId,
-                        $addressData['title'] ?: 'Ev',
-                        $addressData['first_name'],
-                        $addressData['last_name'],
-                        $addressData['phone'],
-                        $addressData['address_line1'],
-                        $addressData['address_line2'],
-                        $addressData['city'],
-                        $addressData['district'],
-                        $addressData['postal_code'],
-                        $addressData['country'],
-                        $isDefault
-                    ]
-                );
+        if ($userId && !empty($selectedAddressId) && $selectedAddressId !== 'new') {
+            // Kayıtlı bir adres seçilmiş
+            $selectedAddressId = (int)$selectedAddressId;
+            $addr = $db->fetch("SELECT * FROM addresses WHERE id = ? AND user_id = ?", [$selectedAddressId, $userId]);
+            if ($addr) {
+                $addressData = [
+                    'title' => $addr['title'],
+                    'first_name' => $addr['first_name'],
+                    'last_name' => $addr['last_name'],
+                    'phone' => $addr['phone'],
+                    'email' => $user['email'] ?? '', // Giriş yapmış kullanıcının email'i
+                    'address_line1' => $addr['address_line1'],
+                    'address_line2' => $addr['address_line2'],
+                    'city' => $addr['city'],
+                    'district' => $addr['district'],
+                    'postal_code' => $addr['postal_code'],
+                    'country' => $addr['country'],
+                ];
+                $_SESSION['checkout_address'] = $addressData;
+                $step = 2;
+            } else {
+                $errors['general'] = 'Seçilen adres bulunamadı veya size ait değil.';
+            }
+        } else {
+            // Yeni adres ekleniyor veya misafir kullanıcı
+            $addressData = [
+                'title' => trim($_POST['title'] ?? ''),
+                'first_name' => trim($_POST['first_name'] ?? ''),
+                'last_name' => trim($_POST['last_name'] ?? ''),
+                'phone' => trim($_POST['phone'] ?? ''),
+                'email' => trim($_POST['email'] ?? ''),
+                'address_line1' => trim($_POST['address_line1'] ?? ''),
+                'address_line2' => trim($_POST['address_line2'] ?? ''),
+                'city' => trim($_POST['city'] ?? ''),
+                'district' => trim($_POST['district'] ?? ''),
+                'postal_code' => trim($_POST['postal_code'] ?? ''),
+                'country' => trim($_POST['country'] ?? 'Türkiye'),
+            ];
+            
+            // Validasyon
+            if (empty($addressData['first_name'])) {
+                $errors['first_name'] = 'Ad alanı zorunludur.';
+            } elseif (strlen($addressData['first_name']) > 50) {
+                $errors['first_name'] = 'Ad en fazla 50 karakter olabilir.';
+            } elseif (!preg_match('/^[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+$/u', $addressData['first_name'])) {
+                $errors['first_name'] = 'Ad sadece harf içerebilir.';
             }
             
-            // Session'a adres bilgilerini kaydet
-            $_SESSION['checkout_address'] = $addressData;
-            $step = 2;
+            if (empty($addressData['last_name'])) {
+                $errors['last_name'] = 'Soyad alanı zorunludur.';
+            } elseif (strlen($addressData['last_name']) > 50) {
+                $errors['last_name'] = 'Soyad en fazla 50 karakter olabilir.';
+            } elseif (!preg_match('/^[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+$/u', $addressData['last_name'])) {
+                $errors['last_name'] = 'Soyad sadece harf içerebilir.';
+            }
+            
+            if ($isGuest && empty($addressData['email'])) {
+                $errors['email'] = 'E-posta alanı zorunludur.';
+            } elseif ($isGuest && !filter_var($addressData['email'], FILTER_VALIDATE_EMAIL)) {
+                $errors['email'] = 'Geçerli bir e-posta adresi giriniz.';
+            } elseif ($isGuest && strlen($addressData['email']) > 100) {
+                $errors['email'] = 'E-posta en fazla 100 karakter olabilir.';
+            }
+            
+            if (empty($addressData['phone'])) {
+                $errors['phone'] = 'Telefon alanı zorunludur.';
+            } elseif (!preg_match('/^[0-9\s\+\-\(\)]+$/', $addressData['phone'])) {
+                $errors['phone'] = 'Geçerli bir telefon numarası giriniz.';
+            } elseif (strlen($addressData['phone']) > 15) {
+                $errors['phone'] = 'Telefon numarası en fazla 15 karakter olabilir.';
+            }
+            
+            if (empty($addressData['address_line1'])) {
+                $errors['address_line1'] = 'Adres satırı 1 zorunludur.';
+            } elseif (strlen($addressData['address_line1']) > 255) {
+                $errors['address_line1'] = 'Adres en fazla 255 karakter olabilir.';
+            }
+            
+            if (!empty($addressData['address_line2']) && strlen($addressData['address_line2']) > 255) {
+                $errors['address_line2'] = 'Adres satırı 2 en fazla 255 karakter olabilir.';
+            }
+            
+            if (!empty($addressData['title']) && strlen($addressData['title']) > 50) {
+                $errors['title'] = 'Adres başlığı en fazla 50 karakter olabilir.';
+            }
+            
+            if (!empty($addressData['postal_code']) && !preg_match('/^[0-9]{5}$/', $addressData['postal_code'])) {
+                $errors['postal_code'] = 'Posta kodu 5 haneli rakam olmalıdır.';
+            }
+            
+            if (empty($addressData['city'])) {
+                $errors['city'] = 'Şehir alanı zorunludur.';
+            }
+            
+            if (empty($addressData['district'])) {
+                $errors['district'] = 'İlçe alanı zorunludur.';
+            }
+            
+            if (empty($errors)) {
+                // Adresi kaydet (sadece yeni adres ekleniyorsa ve giriş yapmışsa)
+                if ($userId) {
+                    $isDefault = empty($savedAddresses) ? 1 : 0;
+                    
+                    $db->query(
+                        "INSERT INTO addresses (user_id, title, first_name, last_name, phone, address_line1, address_line2, city, district, postal_code, country, is_default) 
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            $userId,
+                            $addressData['title'] ?: 'Ev',
+                            $addressData['first_name'],
+                            $addressData['last_name'],
+                            $addressData['phone'],
+                            $addressData['address_line1'],
+                            $addressData['address_line2'],
+                            $addressData['city'],
+                            $addressData['district'],
+                            $addressData['postal_code'],
+                            $addressData['country'],
+                            $isDefault
+                        ]
+                    );
+                }
+                
+                // Session'a adres bilgilerini kaydet
+                $_SESSION['checkout_address'] = $addressData;
+                $step = 2;
+            }
         }
     } elseif (isset($_POST['step']) && $_POST['step'] == 2) {
         // Ödeme işlemi
@@ -228,7 +263,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors['payment_method'] = 'Lütfen bir ödeme yöntemi seçiniz.';
         } else {
             // Sipariş oluştur
-            $orderNumber = 'ORD-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -8));
+            $orderNumber = $_SESSION['checkout_order_number'] ?? ('ORD-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -8)));
             $addressData = $_SESSION['checkout_address'];
             $shippingAddress = json_encode($addressData, JSON_UNESCAPED_UNICODE);
             
@@ -308,15 +343,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 
                 // Session'dan adres bilgisini temizle
                 unset($_SESSION['checkout_address']);
+                unset($_SESSION['checkout_order_number']);
                 
+                // Sipariş başarı bayraklarını kaydet
+                $_SESSION['show_confetti'] = true;
+                $_SESSION['last_order_number'] = $orderNumber;
+
                 // Başarı mesajı
                 setFlashMessage('success', 'Siparişiniz başarıyla oluşturuldu! Sipariş numaranız: ' . $orderNumber);
                 
-                if ($userId) {
-                    redirect('account');
-                } else {
-                    redirect('');
-                }
+                // Sipariş başarıyla tamamlandığında anasayfaya yönlendir
+                redirect('');
                 
             } catch (Exception $e) {
                 $db->rollback();
@@ -332,7 +369,30 @@ if (isset($_SESSION['checkout_address']) && $step == 1) {
     $addressData = $_SESSION['checkout_address'];
 }
 
-// Varsayılan değerler
+// Varsayılan değerler ve Adres Seçimi Takibi
+$selectedAddressId = '';
+$defaultAddress = null;
+if ($userId && !empty($savedAddresses)) {
+    foreach ($savedAddresses as $addr) {
+        if ($addr['is_default']) {
+            $defaultAddress = $addr;
+            break;
+        }
+    }
+    if (!$defaultAddress && !empty($savedAddresses)) {
+        $defaultAddress = $savedAddresses[0];
+    }
+    $selectedAddressId = $defaultAddress['id'] ?? '';
+    
+    // Eğer post atıldıysa post'taki seçimi koru
+    if (isset($_POST['selected_address_id'])) {
+        $selectedAddressId = $_POST['selected_address_id'];
+    }
+}
+
+// Form giriş alanlarının varsayılan görünürlük durumu
+$showFormFields = empty($savedAddresses) || $selectedAddressId === 'new' || !empty($errors);
+
 if (empty($addressData) && $user) {
     $addressData = [
         'first_name' => $user['first_name'],
@@ -346,6 +406,394 @@ $isAuthPage = true; // Header için flag (login sayfasındaki gibi)
 include __DIR__ . '/views/layouts/header.php';
 ?>
 
+<style>
+/* Critical inline styles for card preview and bank transfer */
+.payment-method-details {
+    margin-top: 20px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 25px;
+    background-color: rgba(27, 33, 26, 0.5);
+    backdrop-filter: blur(10px);
+    animation: fadeIn 0.4s ease-out;
+}
+.card-preview-container {
+    perspective: 1200px;
+    width: 100%;
+    max-width: 380px;
+    height: 220px;
+    margin: 0 auto 30px auto;
+}
+.credit-card {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    transform-style: preserve-3d;
+    transition: transform 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.credit-card.flipped {
+    transform: rotateY(180deg);
+}
+.card-side {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    border-radius: 16px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 40%, #0f3460 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color: #f2f2f2;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+.card-side::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: linear-gradient(45deg, transparent 30%, rgba(255,255,255,0.03) 40%, rgba(255,255,255,0.06) 50%, rgba(255,255,255,0.03) 60%, transparent 70%);
+    animation: cardShine 6s ease-in-out infinite;
+    pointer-events: none;
+}
+@keyframes cardShine {
+    0%, 100% { transform: translateX(-100%) rotate(25deg); }
+    50% { transform: translateX(100%) rotate(25deg); }
+}
+.card-side::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    border-radius: 16px;
+    background: radial-gradient(ellipse at 80% 20%, rgba(204,54,54,0.08) 0%, transparent 50%), radial-gradient(ellipse at 20% 80%, rgba(59,130,246,0.05) 0%, transparent 50%);
+    pointer-events: none;
+}
+.card-front-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    position: relative;
+    z-index: 1;
+}
+.card-contactless {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.card-chip {
+    width: 45px;
+    height: 34px;
+    background: linear-gradient(145deg, #e8c547 0%, #c7a42f 30%, #e8c547 50%, #c7a42f 70%, #e8c547 100%);
+    border-radius: 6px;
+    position: relative;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.6), inset 0 -1px 1px rgba(0,0,0,0.2), 0 2px 4px rgba(0,0,0,0.3);
+}
+.card-chip::before {
+    content: '';
+    position: absolute;
+    top: 6px; left: 6px; right: 6px; bottom: 6px;
+    border: 1.5px solid rgba(0,0,0,0.15);
+    border-radius: 3px;
+}
+.card-chip::after {
+    content: '';
+    position: absolute;
+    top: 50%; left: 0; right: 0;
+    height: 1.5px;
+    background: rgba(0,0,0,0.12);
+    transform: translateY(-50%);
+}
+.card-nfc {
+    width: 20px;
+    height: 20px;
+    position: relative;
+    transform: rotate(90deg);
+    opacity: 0.6;
+}
+.card-nfc::before, .card-nfc::after, .card-nfc span {
+    content: '';
+    position: absolute;
+    border: 1.5px solid rgba(255,255,255,0.7);
+    border-radius: 50%;
+    border-left-color: transparent;
+    border-bottom-color: transparent;
+}
+.card-nfc::before { width: 8px; height: 8px; bottom: 0; left: 0; }
+.card-nfc::after { width: 14px; height: 14px; bottom: 0; left: 0; }
+.card-nfc span { width: 20px; height: 20px; bottom: 0; left: 0; }
+.card-logo {
+    font-size: 36px;
+    color: rgba(255,255,255,0.95);
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));
+    position: relative;
+    z-index: 1;
+}
+.card-number-display {
+    font-size: 22px;
+    letter-spacing: 3px;
+    font-family: 'Courier New', Courier, monospace;
+    font-weight: 700;
+    text-align: center;
+    color: #fff;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+    position: relative;
+    z-index: 1;
+}
+.card-front-bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    position: relative;
+    z-index: 1;
+}
+.card-label {
+    font-size: 7px;
+    text-transform: uppercase;
+    color: rgba(255,255,255,0.4);
+    letter-spacing: 2px;
+    display: block;
+    margin-bottom: 3px;
+}
+.card-holder-display {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+}
+.card-expiry-display {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+}
+.card-back {
+    transform: rotateY(180deg);
+    padding: 0;
+    justify-content: flex-start;
+    gap: 0;
+}
+.card-magnetic-strip {
+    width: 100%;
+    height: 48px;
+    background: linear-gradient(180deg, #1a1a1a 0%, #0a0a0a 50%, #1a1a1a 100%);
+    margin-top: 20px;
+}
+.card-back-content {
+    padding: 15px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+}
+.card-signature-strip {
+    width: 65%;
+    height: 36px;
+    background: linear-gradient(135deg, #e8e8e8 0%, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%, #e8e8e8 100%);
+    border-radius: 4px 0 0 4px;
+}
+.card-cvv-box {
+    background-color: #fff;
+    color: #1a1a2e;
+    width: 35%;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    font-weight: 800;
+    border-radius: 0 4px 4px 0;
+    font-family: 'Courier New', Courier, monospace;
+    letter-spacing: 3px;
+}
+.card-back-bottom {
+    padding: 0 24px 20px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex: 1;
+}
+.card-back-info {
+    font-size: 6px;
+    color: rgba(255,255,255,0.3);
+    letter-spacing: 0.5px;
+    line-height: 1.6;
+    max-width: 60%;
+}
+.card-logo-back {
+    font-size: 28px;
+    color: rgba(255,255,255,0.5);
+}
+
+/* Bank Transfer Card */
+.bank-accounts-container {
+    margin-bottom: 20px;
+}
+.bank-account-card {
+    background: linear-gradient(145deg, rgba(22, 33, 62, 0.6) 0%, rgba(15, 52, 96, 0.4) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    overflow: hidden;
+    position: relative;
+    transition: all 0.3s ease;
+}
+.bank-account-card::before {
+    content: '';
+    position: absolute;
+    top: 0; right: 0;
+    width: 180px; height: 180px;
+    background: radial-gradient(circle, rgba(204,54,54,0.08) 0%, transparent 70%);
+    pointer-events: none;
+}
+.bank-account-card:hover {
+    border-color: rgba(204,54,54,0.3);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+    transform: translateY(-2px);
+}
+.bank-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 24px 16px 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.bank-name {
+    font-size: 18px;
+    font-weight: 700;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.bank-name i {
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #CC3636, #e74c3c);
+    border-radius: 10px;
+    color: #fff;
+    font-size: 16px;
+}
+.bank-badge {
+    font-size: 11px;
+    background: rgba(255,255,255,0.06);
+    padding: 5px 12px;
+    border-radius: 20px;
+    color: rgba(255,255,255,0.6);
+    border: 1px solid rgba(255,255,255,0.08);
+}
+.bank-details-body {
+    padding: 16px 24px 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.bank-details-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13.5px;
+    padding: 6px 0;
+}
+.bank-details-body .bank-details-row:not(:last-child) {
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.detail-label {
+    color: rgba(255,255,255,0.45);
+    font-weight: 500;
+    font-size: 12.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+.detail-value {
+    font-weight: 600;
+    color: rgba(255,255,255,0.9);
+}
+.iban-section {
+    background: rgba(0,0,0,0.25);
+    padding: 16px 24px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+}
+.iban-section-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: rgba(255,255,255,0.35);
+    margin-bottom: 8px;
+    font-weight: 600;
+}
+.iban-copy-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(255,255,255,0.04);
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.06);
+}
+.iban-value {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 14px;
+    letter-spacing: 1.5px;
+    font-weight: 600;
+    color: #fff;
+    flex: 1;
+}
+.btn-copy-iban {
+    background: rgba(204,54,54,0.15);
+    border: 1px solid rgba(204,54,54,0.3);
+    color: #e87171;
+    cursor: pointer;
+    font-size: 13px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.3s ease;
+}
+.btn-copy-iban:hover {
+    background: rgba(204,54,54,0.25);
+    border-color: #CC3636;
+}
+.btn-copy-iban .copy-text {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+.bank-transfer-instructions {
+    background: linear-gradient(135deg, rgba(245,158,11,0.06) 0%, rgba(245,158,11,0.02) 100%);
+    border: 1px solid rgba(245,158,11,0.12);
+    border-left: 4px solid #f59e0b;
+    padding: 14px 18px;
+    border-radius: 12px;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: rgba(255,255,255,0.7);
+}
+.bank-transfer-instructions i {
+    color: #f59e0b;
+    font-size: 16px;
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+</style>
 <!-- Guest Checkout Modal -->
 <?php if ($isGuest): ?>
 <div class="guest-checkout-modal" id="guestCheckoutModal">
@@ -418,24 +866,19 @@ include __DIR__ . '/views/layouts/header.php';
                         </div>
                     <?php endif; ?>
 
+                    <?php if ($userId && empty($savedAddresses)): ?>
+                        <div class="alert alert-info" style="margin-bottom: 20px;">
+                            <i class="fas fa-info-circle"></i>
+                            Henüz kayıtlı bir adresiniz bulunmamaktadır. Siparişinizi tamamlamak için lütfen bir adres tanımlayınız. Bu adres varsayılan teslimat adresiniz olarak kaydedilecektir.
+                        </div>
+                    <?php endif; ?>
+
                     <?php if (!empty($savedAddresses) && $userId): ?>
                         <div class="saved-addresses-section" style="margin-bottom: 20px;">
                             <label class="checkout-form-label">Kayıtlı Adreslerim</label>
                             <div class="saved-addresses-list">
-                                <?php 
-                                $defaultAddress = null;
-                                foreach ($savedAddresses as $addr) {
-                                    if ($addr['is_default']) {
-                                        $defaultAddress = $addr;
-                                        break;
-                                    }
-                                }
-                                if (!$defaultAddress && !empty($savedAddresses)) {
-                                    $defaultAddress = $savedAddresses[0];
-                                }
-                                ?>
                                 <?php foreach ($savedAddresses as $addr): ?>
-                                    <div class="saved-address-item <?php echo $addr['is_default'] ? 'default' : ''; ?>" 
+                                    <div class="saved-address-item <?php echo $addr['is_default'] ? 'default' : ''; ?> <?php echo $addr['id'] == $selectedAddressId ? 'selected' : ''; ?>" 
                                          data-address-id="<?php echo $addr['id']; ?>"
                                          onclick="selectSavedAddress(<?php echo htmlspecialchars(json_encode($addr), ENT_QUOTES, 'UTF-8'); ?>)">
                                         <div class="saved-address-header">
@@ -451,6 +894,14 @@ include __DIR__ . '/views/layouts/header.php';
                                         </div>
                                     </div>
                                 <?php endforeach; ?>
+                                <div class="saved-address-item add-new-address-btn <?php echo $selectedAddressId === 'new' ? 'selected' : ''; ?>" 
+                                     id="addNewAddressCard"
+                                     onclick="addNewAddressClick()">
+                                    <div class="add-address-icon">
+                                        <i class="fas fa-plus"></i>
+                                    </div>
+                                    <div class="add-address-text">Yeni Adres Ekle</div>
+                                </div>
                             </div>
                         </div>
                     <?php endif; ?>
@@ -458,207 +909,211 @@ include __DIR__ . '/views/layouts/header.php';
                     <form method="POST" action="<?php echo url('checkout'); ?>" id="addressFormElement">
                         <?php echo csrfField(); ?>
                         <input type="hidden" name="step" value="1">
+                        <input type="hidden" name="selected_address_id" id="selectedAddressId" value="<?php echo htmlspecialchars($selectedAddressId, ENT_QUOTES, 'UTF-8'); ?>">
                         
-                        <div class="checkout-form-group">
-                            <label class="checkout-form-label">
-                                Adres Başlığı <span class="required">*</span>
-                            </label>
-                            <input type="text" 
-                                   name="title" 
-                                   id="addressTitle"
-                                   class="checkout-form-input" 
-                                   value="<?php echo e($addressData['title'] ?? ($defaultAddress['title'] ?? 'Ev')); ?>"
-                                   placeholder="Örn: Ev, İş, vb."
-                                   maxlength="50">
-                        </div>
-
-                        <div class="checkout-form-row">
+                        <div id="addressFormFields" style="display: <?php echo $showFormFields ? 'block' : 'none'; ?>;">
                             <div class="checkout-form-group">
                                 <label class="checkout-form-label">
-                                    Ad <span class="required">*</span>
+                                    Adres Başlığı <span class="required">*</span>
                                 </label>
                                 <input type="text" 
-                                       name="first_name" 
-                                       class="checkout-form-input <?php echo isset($errors['first_name']) ? 'error' : ''; ?>" 
-                                       value="<?php echo e($addressData['first_name'] ?? ''); ?>"
-                                       placeholder="Adınız"
-                                       maxlength="50"
-                                       pattern="[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+"
-                                       required>
-                                <?php if (isset($errors['first_name'])): ?>
+                                       name="title" 
+                                       id="addressTitle"
+                                       class="checkout-form-input" 
+                                       value="<?php echo e($addressData['title'] ?? ($defaultAddress['title'] ?? 'Ev')); ?>"
+                                       placeholder="Örn: Ev, İş, vb."
+                                       maxlength="50">
+                            </div>
+
+                            <div class="checkout-form-row">
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">
+                                        Ad <span class="required">*</span>
+                                    </label>
+                                    <input type="text" 
+                                           name="first_name" 
+                                           id="addressFirstName"
+                                           class="checkout-form-input <?php echo isset($errors['first_name']) ? 'error' : ''; ?>" 
+                                           value="<?php echo e($addressData['first_name'] ?? ''); ?>"
+                                           placeholder="Adınız"
+                                           maxlength="50"
+                                           pattern="[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+"
+                                           <?php echo $showFormFields ? 'required' : ''; ?>>
+                                    <?php if (isset($errors['first_name'])): ?>
+                                        <div class="checkout-form-error">
+                                            <i class="fas fa-exclamation-circle"></i>
+                                            <?php echo e($errors['first_name']); ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">
+                                        Soyad <span class="required">*</span>
+                                    </label>
+                                    <input type="text" 
+                                           name="last_name" 
+                                           id="addressLastName"
+                                           class="checkout-form-input <?php echo isset($errors['last_name']) ? 'error' : ''; ?>" 
+                                           value="<?php echo e($addressData['last_name'] ?? ($defaultAddress['last_name'] ?? ($user['last_name'] ?? ''))); ?>"
+                                           placeholder="Soyadınız"
+                                           maxlength="50"
+                                           pattern="[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+"
+                                           <?php echo $showFormFields ? 'required' : ''; ?>>
+                                    <?php if (isset($errors['last_name'])): ?>
+                                        <div class="checkout-form-error">
+                                            <i class="fas fa-exclamation-circle"></i>
+                                            <?php echo e($errors['last_name']); ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
+                            <?php if ($isGuest): ?>
+                            <div class="checkout-form-group">
+                                <label class="checkout-form-label">
+                                    E-posta <span class="required">*</span>
+                                </label>
+                                <input type="email" 
+                                       name="email" 
+                                       class="checkout-form-input <?php echo isset($errors['email']) ? 'error' : ''; ?>" 
+                                       value="<?php echo e($addressData['email'] ?? ''); ?>"
+                                       placeholder="ornek@email.com"
+                                       maxlength="100"
+                                       <?php echo $showFormFields ? 'required' : ''; ?>>
+                                <?php if (isset($errors['email'])): ?>
                                     <div class="checkout-form-error">
                                         <i class="fas fa-exclamation-circle"></i>
-                                        <?php echo e($errors['first_name']); ?>
+                                        <?php echo e($errors['email']); ?>
+                                    </div>
+                                <?php endif; ?>
+                                <small style="color: var(--text-light); font-size: 12px; margin-top: 5px; display: block;">
+                                    Sipariş durumunuz hakkında bilgilendirme için e-posta adresinize ihtiyacımız var.
+                                </small>
+                            </div>
+                            <?php endif; ?>
+
+                            <div class="checkout-form-group">
+                                <label class="checkout-form-label">
+                                    Telefon <span class="required">*</span>
+                                </label>
+                                <input type="tel" 
+                                       name="phone" 
+                                       id="phoneInput"
+                                       class="checkout-form-input <?php echo isset($errors['phone']) ? 'error' : ''; ?>" 
+                                       value="<?php echo e($addressData['phone'] ?? ($defaultAddress['phone'] ?? ($user['phone'] ?? ''))); ?>"
+                                       placeholder="05XX XXX XX XX"
+                                       maxlength="15"
+                                       pattern="[0-9\s\+\-\(\)]+"
+                                       inputmode="tel"
+                                       <?php echo $showFormFields ? 'required' : ''; ?>>
+                                <?php if (isset($errors['phone'])): ?>
+                                    <div class="checkout-form-error">
+                                        <i class="fas fa-exclamation-circle"></i>
+                                        <?php echo e($errors['phone']); ?>
                                     </div>
                                 <?php endif; ?>
                             </div>
 
                             <div class="checkout-form-group">
                                 <label class="checkout-form-label">
-                                    Soyad <span class="required">*</span>
+                                    Adres Satırı 1 <span class="required">*</span>
                                 </label>
                                 <input type="text" 
-                                       name="last_name" 
-                                       id="addressLastName"
-                                       class="checkout-form-input <?php echo isset($errors['last_name']) ? 'error' : ''; ?>" 
-                                       value="<?php echo e($addressData['last_name'] ?? ($defaultAddress['last_name'] ?? ($user['last_name'] ?? ''))); ?>"
-                                       placeholder="Soyadınız"
-                                       maxlength="50"
-                                       pattern="[a-zA-ZçğıöşüÇĞIİÖŞÜ\s]+"
-                                       required>
-                                <?php if (isset($errors['last_name'])): ?>
-                                    <div class="checkout-form-error">
-                                        <i class="fas fa-exclamation-circle"></i>
-                                        <?php echo e($errors['last_name']); ?>
-                                    </div>
-                                <?php endif; ?>
-                            </div>
-                        </div>
-
-                        <?php if ($isGuest): ?>
-                        <div class="checkout-form-group">
-                            <label class="checkout-form-label">
-                                E-posta <span class="required">*</span>
-                            </label>
-                            <input type="email" 
-                                   name="email" 
-                                   class="checkout-form-input <?php echo isset($errors['email']) ? 'error' : ''; ?>" 
-                                   value="<?php echo e($addressData['email'] ?? ''); ?>"
-                                   placeholder="ornek@email.com"
-                                   maxlength="100"
-                                   required>
-                            <?php if (isset($errors['email'])): ?>
-                                <div class="checkout-form-error">
-                                    <i class="fas fa-exclamation-circle"></i>
-                                    <?php echo e($errors['email']); ?>
-                                </div>
-                            <?php endif; ?>
-                            <small style="color: var(--text-light); font-size: 12px; margin-top: 5px; display: block;">
-                                Sipariş durumunuz hakkında bilgilendirme için e-posta adresinize ihtiyacımız var.
-                            </small>
-                        </div>
-                        <?php endif; ?>
-
-                        <div class="checkout-form-group">
-                            <label class="checkout-form-label">
-                                Telefon <span class="required">*</span>
-                            </label>
-                            <input type="tel" 
-                                   name="phone" 
-                                   id="phoneInput"
-                                   class="checkout-form-input <?php echo isset($errors['phone']) ? 'error' : ''; ?>" 
-                                   value="<?php echo e($addressData['phone'] ?? ($defaultAddress['phone'] ?? ($user['phone'] ?? ''))); ?>"
-                                   placeholder="05XX XXX XX XX"
-                                   maxlength="15"
-                                   pattern="[0-9\s\+\-\(\)]+"
-                                   inputmode="tel"
-                                   required>
-                            <?php if (isset($errors['phone'])): ?>
-                                <div class="checkout-form-error">
-                                    <i class="fas fa-exclamation-circle"></i>
-                                    <?php echo e($errors['phone']); ?>
-                                </div>
-                            <?php endif; ?>
-                        </div>
-
-                        <div class="checkout-form-group">
-                            <label class="checkout-form-label">
-                                Adres Satırı 1 <span class="required">*</span>
-                            </label>
-                            <input type="text" 
-                                   name="address_line1" 
+                                       name="address_line1" 
                                        id="addressLine1Input"
-                                   class="checkout-form-input <?php echo isset($errors['address_line1']) ? 'error' : ''; ?>" 
+                                       class="checkout-form-input <?php echo isset($errors['address_line1']) ? 'error' : ''; ?>" 
                                        value="<?php echo e($addressData['address_line1'] ?? ($defaultAddress['address_line1'] ?? '')); ?>"
-                                   placeholder="Mahalle, Sokak, Bina No"
-                                   maxlength="255"
-                                   required>
-                            <?php if (isset($errors['address_line1'])): ?>
-                                <div class="checkout-form-error">
-                                    <i class="fas fa-exclamation-circle"></i>
-                                    <?php echo e($errors['address_line1']); ?>
-                                </div>
-                            <?php endif; ?>
-                        </div>
+                                       placeholder="Mahalle, Sokak, Bina No"
+                                       maxlength="255"
+                                       <?php echo $showFormFields ? 'required' : ''; ?>>
+                                <?php if (isset($errors['address_line1'])): ?>
+                                    <div class="checkout-form-error">
+                                        <i class="fas fa-exclamation-circle"></i>
+                                        <?php echo e($errors['address_line1']); ?>
+                                    </div>
+                                <?php endif; ?>
+                            </div>
 
-                        <div class="checkout-form-group">
-                            <label class="checkout-form-label">
-                                Adres Satırı 2
-                            </label>
-                            <input type="text" 
-                                   name="address_line2" 
+                            <div class="checkout-form-group">
+                                <label class="checkout-form-label">
+                                    Adres Satırı 2
+                                </label>
+                                <input type="text" 
+                                       name="address_line2" 
                                        id="addressLine2Input"
-                                   class="checkout-form-input" 
+                                       class="checkout-form-input" 
                                        value="<?php echo e($addressData['address_line2'] ?? ($defaultAddress['address_line2'] ?? '')); ?>"
-                                   placeholder="Daire No, Kat, vb. (Opsiyonel)"
-                                   maxlength="255">
-                        </div>
-
-                        <div class="checkout-form-row">
-                            <div class="checkout-form-group">
-                                <label class="checkout-form-label">
-                                    Şehir <span class="required">*</span>
-                                </label>
-                                <select name="city" 
-                                        id="citySelect"
-                                        class="checkout-form-input <?php echo isset($errors['city']) ? 'error' : ''; ?>" 
-                                        required>
-                                    <option value="">İl Seçiniz</option>
-                                </select>
-                                <?php if (isset($errors['city'])): ?>
-                                    <div class="checkout-form-error">
-                                        <i class="fas fa-exclamation-circle"></i>
-                                        <?php echo e($errors['city']); ?>
-                                    </div>
-                                <?php endif; ?>
+                                       placeholder="Daire No, Kat, vb. (Opsiyonel)"
+                                       maxlength="255">
                             </div>
 
-                            <div class="checkout-form-group">
-                                <label class="checkout-form-label">
-                                    İlçe <span class="required">*</span>
-                                </label>
-                                <select name="district" 
-                                        id="districtSelect"
-                                        class="checkout-form-input <?php echo isset($errors['district']) ? 'error' : ''; ?>" 
-                                        required
-                                        disabled>
-                                    <option value="">Önce bir il seçiniz</option>
-                                </select>
-                                <?php if (isset($errors['district'])): ?>
-                                    <div class="checkout-form-error">
-                                        <i class="fas fa-exclamation-circle"></i>
-                                        <?php echo e($errors['district']); ?>
-                                    </div>
-                                <?php endif; ?>
-                            </div>
-                        </div>
+                            <div class="checkout-form-row">
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">
+                                        Şehir <span class="required">*</span>
+                                    </label>
+                                    <select name="city" 
+                                            id="citySelect"
+                                            class="checkout-form-input <?php echo isset($errors['city']) ? 'error' : ''; ?>" 
+                                            <?php echo $showFormFields ? 'required' : ''; ?>>
+                                        <option value="">İl Seçiniz</option>
+                                    </select>
+                                    <?php if (isset($errors['city'])): ?>
+                                        <div class="checkout-form-error">
+                                            <i class="fas fa-exclamation-circle"></i>
+                                            <?php echo e($errors['city']); ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
 
-                        <div class="checkout-form-row">
-                            <div class="checkout-form-group">
-                                <label class="checkout-form-label">
-                                    Posta Kodu
-                                </label>
-                                <input type="text" 
-                                       name="postal_code" 
-                                       id="postalCodeInput"
-                                       class="checkout-form-input" 
-                                       value="<?php echo e($addressData['postal_code'] ?? ($defaultAddress['postal_code'] ?? '')); ?>"
-                                       placeholder="34000"
-                                       maxlength="5"
-                                       pattern="[0-9]{5}"
-                                       inputmode="numeric">
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">
+                                        İlçe <span class="required">*</span>
+                                    </label>
+                                    <select name="district" 
+                                            id="districtSelect"
+                                            class="checkout-form-input <?php echo isset($errors['district']) ? 'error' : ''; ?>" 
+                                            <?php echo $showFormFields ? 'required' : ''; ?>
+                                            disabled>
+                                        <option value="">Önce bir il seçiniz</option>
+                                    </select>
+                                    <?php if (isset($errors['district'])): ?>
+                                        <div class="checkout-form-error">
+                                            <i class="fas fa-exclamation-circle"></i>
+                                            <?php echo e($errors['district']); ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
                             </div>
 
-                            <div class="checkout-form-group">
-                                <label class="checkout-form-label">
-                                    Ülke
-                                </label>
-                                <input type="text" 
-                                       name="country" 
-                                       class="checkout-form-input" 
-                                       value="<?php echo e($addressData['country'] ?? 'Türkiye'); ?>"
-                                       maxlength="50"
-                                       readonly>
+                            <div class="checkout-form-row">
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">
+                                        Posta Kodu
+                                    </label>
+                                    <input type="text" 
+                                           name="postal_code" 
+                                           id="postalCodeInput"
+                                           class="checkout-form-input" 
+                                           value="<?php echo e($addressData['postal_code'] ?? ($defaultAddress['postal_code'] ?? '')); ?>"
+                                           placeholder="34000"
+                                           maxlength="5"
+                                           pattern="[0-9]{5}"
+                                           inputmode="numeric">
+                                </div>
+
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">
+                                        Ülke
+                                    </label>
+                                    <input type="text" 
+                                           name="country" 
+                                           class="checkout-form-input" 
+                                           value="<?php echo e($addressData['country'] ?? 'Türkiye'); ?>"
+                                           maxlength="50"
+                                           readonly>
+                                </div>
                             </div>
                         </div>
 
@@ -737,6 +1192,117 @@ include __DIR__ . '/views/layouts/header.php';
                                     <div class="payment-method-radio"></div>
                                 </div>
                             </label>
+                        </div>
+
+                        <!-- Kredi Kartı Bilgileri Arayüzü -->
+                        <div class="payment-method-details" id="creditCardDetails" style="display: none;">
+                            <!-- 3D Kart Önizlemesi -->
+                            <div class="card-preview-container">
+                                <div class="credit-card" id="creditCardPreview">
+                                    <!-- Kartın Ön Yüzü -->
+                                    <div class="card-side card-front">
+                                        <div class="card-front-top">
+                                            <div class="card-contactless">
+                                                <div class="card-chip"></div>
+                                                <div class="card-nfc"><span></span></div>
+                                            </div>
+                                            <div class="card-logo" id="cardLogoFront"><i class="far fa-credit-card"></i></div>
+                                        </div>
+                                        <div class="card-number-display" id="cardNumberDisplay">•••• •••• •••• ••••</div>
+                                        <div class="card-front-bottom">
+                                            <div class="card-holder-group">
+                                                <span class="card-label">Kart Sahibi</span>
+                                                <div class="card-holder-display" id="cardHolderDisplay">AD SOYAD</div>
+                                            </div>
+                                            <div class="card-expiry-group">
+                                                <span class="card-label">Son Kullanma</span>
+                                                <div class="card-expiry-display" id="cardExpiryDisplay">AA/YY</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <!-- Kartın Arka Yüzü -->
+                                    <div class="card-side card-back">
+                                        <div class="card-magnetic-strip"></div>
+                                        <div class="card-back-content">
+                                            <div class="card-signature-strip"></div>
+                                            <div class="card-cvv-box" id="cardCvvDisplay">•••</div>
+                                        </div>
+                                        <div class="card-back-bottom">
+                                            <div class="card-back-info">
+                                                Bu kart, kart sahibine özeldir.<br>
+                                                Yetkisiz kullanım yasaktır.
+                                            </div>
+                                            <div class="card-logo-back" id="cardLogoBack"><i class="far fa-credit-card"></i></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Kart Bilgileri Giriş Alanları -->
+                            <div class="card-form-fields">
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">Kart Numarası <span class="required">*</span></label>
+                                    <input type="text" id="cardNumberInput" class="checkout-form-input" placeholder="0000 0000 0000 0000" maxlength="19" autocomplete="cc-number">
+                                </div>
+                                <div class="checkout-form-group">
+                                    <label class="checkout-form-label">Kart Sahibi <span class="required">*</span></label>
+                                    <input type="text" id="cardHolderInput" class="checkout-form-input" placeholder="Kart Üzerindeki İsim" maxlength="50" style="text-transform: uppercase;" autocomplete="cc-name">
+                                </div>
+                                <div class="checkout-form-row">
+                                    <div class="checkout-form-group">
+                                        <label class="checkout-form-label">Son Kullanma Tarihi <span class="required">*</span></label>
+                                        <input type="text" id="cardExpiryInput" class="checkout-form-input" placeholder="AA/YY" maxlength="5" autocomplete="cc-exp">
+                                    </div>
+                                    <div class="checkout-form-group">
+                                        <label class="checkout-form-label">CVC / CVV <span class="required">*</span></label>
+                                        <input type="text" id="cardCvvInput" class="checkout-form-input" placeholder="000" maxlength="3" autocomplete="cc-csc">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Havale/EFT Hesap Bilgileri Arayüzü -->
+                        <div class="payment-method-details" id="bankTransferDetails" style="display: none;">
+                            <div class="bank-accounts-container">
+                                <div class="bank-account-card">
+                                    <div class="bank-header">
+                                        <span class="bank-name">Ziraat Bankası</span>
+                                        <span class="bank-badge">ZERO1 Tekstil A.Ş.</span>
+                                    </div>
+                                    <div class="bank-details-body">
+                                        <div class="bank-details-row">
+                                            <span class="detail-label">Şube</span>
+                                            <span class="detail-value">Merkez Şube — 1234</span>
+                                        </div>
+                                        <div class="bank-details-row">
+                                            <span class="detail-label">Hesap No</span>
+                                            <span class="detail-value">98 7654 321</span>
+                                        </div>
+                                        <div class="bank-details-row">
+                                            <span class="detail-label">Para Birimi</span>
+                                            <span class="detail-value">TRY — Türk Lirası</span>
+                                        </div>
+                                    </div>
+                                    <div class="iban-section">
+                                        <div class="iban-section-label">IBAN Numarası</div>
+                                        <div class="iban-copy-wrapper">
+                                            <span class="detail-value iban-value" id="ibanZiraat">TR45 0001 0012 3456 7890 1234 56</span>
+                                            <button type="button" class="btn-copy-iban" onclick="copyIban('ibanZiraat')" title="IBAN Kopyala">
+                                                <i class="far fa-copy"></i>
+                                                <span class="copy-text">Kopyala</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="bank-transfer-instructions">
+                                <i class="fas fa-info-circle"></i>
+                                <span>Lütfen transfer açıklama kısmına <strong>sipariş numaranızı (<span id="transferOrderNumber" style="font-family: monospace; letter-spacing: 0.5px; background: rgba(255,255,255,0.07); padding: 2px 6px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 14px;"><?php echo e($_SESSION['checkout_order_number']); ?></span>)</strong> eklemeyi unutmayınız.
+                                <button type="button" class="btn-copy-order-number" onclick="copyOrderNumber()" style="background: none; border: none; color: #cc3636; cursor: pointer; font-size: 13px; margin-left: 8px; font-weight: 600; padding: 0; display: inline-flex; align-items: center; gap: 4px; vertical-align: middle;">
+                                    <i class="far fa-copy"></i> <span id="copyOrderNumberText">Kopyala</span>
+                                </button>
+                                </span>
+                            </div>
                         </div>
 
                         <?php if (isset($errors['payment_method'])): ?>
@@ -828,11 +1394,99 @@ include __DIR__ . '/views/layouts/header.php';
 </section>
 
 <script>
-// JSON dosyası URL'i
+// JSON dosyası URL'i (API Yedeği ile)
 const turkiyeIllerIlcelerUrl = '<?php echo url("public/data/turkiye-iller-ilceler.json"); ?>';
+
+function fetchCitiesAndDistricts() {
+    return fetch('https://turkiyeapi.dev/api/v1/provinces')
+        .then(response => {
+            if (!response.ok) {
+                throw new Error('API HTTP Error: ' + response.status);
+            }
+            return response.json();
+        })
+        .then(res => {
+            if (res.status === 'OK' && res.data) {
+                const iller = res.data.map(il => ({
+                    id: il.id,
+                    il_adi: il.name,
+                    ilceler: Array.isArray(il.districts)
+                        ? il.districts.map(d => d.name)
+                        : []
+                }));
+                // Türkçe harflere duyarlı alfabetik sıralama (Ç, Ğ, İ, Ö, Ş, Ü dahil)
+                iller.sort((a, b) => a.il_adi.localeCompare(b.il_adi, 'tr', { sensitivity: 'base' }));
+                return { iller };
+            }
+            throw new Error('API status is not OK');
+        })
+        .catch(err => {
+            console.warn('Turkey API connection failed, falling back to local JSON:', err);
+            return fetch(turkiyeIllerIlcelerUrl)
+                .then(response => response.json())
+                .then(localData => {
+                    // Veriyi normalize et (hem doğrudan dizi hem de iller key'li obje yapısını destekler)
+                    let rawList = [];
+                    if (Array.isArray(localData)) {
+                        rawList = localData;
+                    } else if (localData && Array.isArray(localData.iller)) {
+                        rawList = localData.iller;
+                    }
+                    
+                    const iller = rawList.map(il => {
+                        let normalisedDistricts = [];
+                        if (Array.isArray(il.ilceler)) {
+                            normalisedDistricts = il.ilceler.map(d => {
+                                    if (typeof d === 'string') return d;
+                                    if (d && typeof d === 'object') {
+                                        return d.ilce_adi || d.name || String(d);
+                                    }
+                                    return String(d);
+                                });
+                        }
+                        return {
+                            id: il.id,
+                            il_adi: il.il_adi || il.name || '',
+                            ilceler: normalisedDistricts
+                        };
+                    });
+                    
+                    // Türkçe harflere duyarlı alfabetik sıralama (Ç, Ğ, İ, Ö, Ş, Ü dahil)
+                    iller.sort((a, b) => a.il_adi.localeCompare(b.il_adi, 'tr', { sensitivity: 'base' }));
+                    return { iller };
+                });
+        });
+}
 
 // Kayıtlı adresi seç ve formu doldur
 function selectSavedAddress(address) {
+    // Hidden selectedAddressId input'u seçilen ID ile doldur
+    const selectedAddressInput = document.getElementById('selectedAddressId');
+    if (selectedAddressInput) {
+        selectedAddressInput.value = address.id;
+    }
+    
+    // addressFormFields div'ini gizle
+    const addressFormFields = document.getElementById('addressFormFields');
+    if (addressFormFields) {
+        addressFormFields.style.display = 'none';
+    }
+    
+    // required attribute'larını kaldır
+    const requiredInputs = [
+        document.getElementById('addressFirstName'),
+        document.getElementById('addressLastName'),
+        document.getElementById('phoneInput'),
+        document.getElementById('addressLine1Input'),
+        document.getElementById('citySelect'),
+        document.getElementById('districtSelect')
+    ];
+    requiredInputs.forEach(input => {
+        if (input) {
+            input.removeAttribute('required');
+        }
+    });
+
     // Form alanlarını doldur
     const titleInput = document.getElementById('addressTitle');
     const firstNameInput = document.getElementById('addressFirstName');
@@ -885,6 +1539,74 @@ function selectSavedAddress(address) {
             item.classList.add('selected');
         }
     });
+    const addNewAddressCard = document.getElementById('addNewAddressCard');
+    if (addNewAddressCard) {
+        addNewAddressCard.classList.remove('selected');
+    }
+}
+
+// Yeni adres formunu göster ve alanları temizle/hazırla
+function addNewAddressClick() {
+    // Hidden selectedAddressId input'u 'new' yap
+    const selectedAddressInput = document.getElementById('selectedAddressId');
+    if (selectedAddressInput) {
+        selectedAddressInput.value = 'new';
+    }
+    
+    // addressFormFields div'ini göster
+    const addressFormFields = document.getElementById('addressFormFields');
+    if (addressFormFields) {
+        addressFormFields.style.display = 'block';
+    }
+    
+    // required attribute'larını geri ekle
+    const requiredInputs = [
+        document.getElementById('addressFirstName'),
+        document.getElementById('addressLastName'),
+        document.getElementById('phoneInput'),
+        document.getElementById('addressLine1Input'),
+        document.getElementById('citySelect'),
+        document.getElementById('districtSelect')
+    ];
+    requiredInputs.forEach(input => {
+        if (input) {
+            input.setAttribute('required', 'required');
+        }
+    });
+    
+    // Form alanlarını temizle veya varsayılan kullanıcı bilgileriyle doldur
+    const titleInput = document.getElementById('addressTitle');
+    const firstNameInput = document.getElementById('addressFirstName');
+    const lastNameInput = document.getElementById('addressLastName');
+    const phoneInput = document.getElementById('phoneInput');
+    const addressLine1Input = document.getElementById('addressLine1Input');
+    const addressLine2Input = document.getElementById('addressLine2Input');
+    const postalCodeInput = document.getElementById('postalCodeInput');
+    const citySelect = document.getElementById('citySelect');
+    const districtSelect = document.getElementById('districtSelect');
+    
+    if (titleInput) titleInput.value = 'Yeni Adres';
+    if (firstNameInput) firstNameInput.value = '<?php echo htmlspecialchars($user["first_name"] ?? "", ENT_QUOTES, "UTF-8"); ?>';
+    if (lastNameInput) lastNameInput.value = '<?php echo htmlspecialchars($user["last_name"] ?? "", ENT_QUOTES, "UTF-8"); ?>';
+    if (phoneInput) phoneInput.value = '<?php echo htmlspecialchars($user["phone"] ?? "", ENT_QUOTES, "UTF-8"); ?>';
+    if (addressLine1Input) addressLine1Input.value = '';
+    if (addressLine2Input) addressLine2Input.value = '';
+    if (postalCodeInput) postalCodeInput.value = '';
+    if (citySelect) citySelect.value = '';
+    if (districtSelect) {
+        districtSelect.value = '';
+        districtSelect.disabled = true;
+        districtSelect.innerHTML = '<option value="">Önce bir il seçiniz</option>';
+    }
+    
+    // Seçili adres vurgularını kaldır ve "Yeni Ekle" kartını vurgula
+    document.querySelectorAll('.saved-address-item').forEach(item => {
+        item.classList.remove('selected');
+    });
+    const addNewAddressCard = document.getElementById('addNewAddressCard');
+    if (addNewAddressCard) {
+        addNewAddressCard.classList.add('selected');
+    }
 }
 
 // Şehir ve ilçe seçimini yap
@@ -899,9 +1621,7 @@ function setCityAndDistrict(cityName, districtName) {
         if (typeof loadDistrictsForCity === 'function') {
             loadDistrictsForCity(cityName, districtName);
         } else {
-            // loadDistrictsForCity henüz tanımlanmamışsa, JSON'dan direkt yükle
-            fetch(turkiyeIllerIlcelerUrl)
-                .then(response => response.json())
+            fetchCitiesAndDistricts()
                 .then(data => {
                     const selectedCity = data.iller.find(il => il.il_adi === cityName);
                     
@@ -975,28 +1695,263 @@ function goToStep(step) {
     }
 }
 
+// Ödeme detaylarının görünürlüğünü güncelle
+function updatePaymentDetailsVisibility() {
+    const selectedCard = document.querySelector('input[name="payment_method"]:checked');
+    if (!selectedCard) return;
+    
+    const method = selectedCard.value;
+    const ccDetails = document.getElementById('creditCardDetails');
+    const bankDetails = document.getElementById('bankTransferDetails');
+    
+    const ccInputs = [
+        document.getElementById('cardNumberInput'),
+        document.getElementById('cardHolderInput'),
+        document.getElementById('cardExpiryInput'),
+        document.getElementById('cardCvvInput')
+    ];
+    
+    if (method === 'credit_card') {
+        if (ccDetails) ccDetails.style.display = 'block';
+        if (bankDetails) bankDetails.style.display = 'none';
+        ccInputs.forEach(input => {
+            if (input) input.setAttribute('required', 'required');
+        });
+    } else if (method === 'bank_transfer') {
+        if (ccDetails) ccDetails.style.display = 'none';
+        if (bankDetails) bankDetails.style.display = 'block';
+        ccInputs.forEach(input => {
+            if (input) input.removeAttribute('required');
+        });
+    } else {
+        if (ccDetails) ccDetails.style.display = 'none';
+        if (bankDetails) bankDetails.style.display = 'none';
+        ccInputs.forEach(input => {
+            if (input) input.removeAttribute('required');
+        });
+    }
+}
+
 // Ödeme yöntemi seçimi
-document.querySelectorAll('.payment-method').forEach(function(method) {
-    method.addEventListener('click', function() {
+document.querySelectorAll('input[name="payment_method"]').forEach(function(radio) {
+    radio.addEventListener('change', function() {
         // Tüm seçimleri kaldır
         document.querySelectorAll('.payment-method').forEach(function(m) {
             m.classList.remove('selected');
         });
         // Seçili olanı işaretle
-        this.classList.add('selected');
-        // Radio button'ı seç
-        this.querySelector('input[type="radio"]').checked = true;
+        const parentLabel = this.closest('.payment-method');
+        if (parentLabel) {
+            parentLabel.classList.add('selected');
+        }
+        // Detay görünümünü güncelle
+        updatePaymentDetailsVisibility();
     });
 });
 
-// İlk ödeme yöntemini varsayılan olarak seç
+// İlk ödeme yöntemini varsayılan olarak seç ve kart dinleyicilerini tanımla
 document.addEventListener('DOMContentLoaded', function() {
-    const firstPaymentMethod = document.querySelector('.payment-method');
-    if (firstPaymentMethod) {
-        firstPaymentMethod.classList.add('selected');
-        firstPaymentMethod.querySelector('input[type="radio"]').checked = true;
+    let checkedRadio = document.querySelector('input[name="payment_method"]:checked');
+    if (!checkedRadio) {
+        const firstRadio = document.querySelector('input[name="payment_method"]');
+        if (firstRadio) {
+            firstRadio.checked = true;
+            checkedRadio = firstRadio;
+        }
     }
     
+    if (checkedRadio) {
+        document.querySelectorAll('.payment-method').forEach(function(m) {
+            m.classList.remove('selected');
+        });
+        const label = checkedRadio.closest('.payment-method');
+        if (label) {
+            label.classList.add('selected');
+        }
+        updatePaymentDetailsVisibility();
+    }
+
+    // Kart Önizleme Güncellemeleri
+    const cardNumInput = document.getElementById('cardNumberInput');
+    const cardHolderInput = document.getElementById('cardHolderInput');
+    const cardExpiryInput = document.getElementById('cardExpiryInput');
+    const cardCvvInput = document.getElementById('cardCvvInput');
+    const creditCardPreview = document.getElementById('creditCardPreview');
+
+    const cardNumDisplay = document.getElementById('cardNumberDisplay');
+    const cardHolderDisplay = document.getElementById('cardHolderDisplay');
+    const cardExpiryDisplay = document.getElementById('cardExpiryDisplay');
+    const cardCvvDisplay = document.getElementById('cardCvvDisplay');
+
+    const logoFront = document.getElementById('cardLogoFront');
+    const logoBack = document.getElementById('cardLogoBack');
+
+    if (cardNumInput) {
+        cardNumInput.addEventListener('input', function(e) {
+            let val = this.value.replace(/\D/g, '');
+            if (val.length > 16) {
+                val = val.substring(0, 16);
+            }
+            
+            // Logo tespiti
+            let logoHtml = '<i class="far fa-credit-card"></i>';
+            if (val.startsWith('4')) {
+                logoHtml = '<i class="fab fa-cc-visa" style="color: #3b82f6;"></i>';
+            } else if (val.startsWith('5')) {
+                logoHtml = '<i class="fab fa-cc-mastercard" style="color: #ea4335;"></i>';
+            } else if (val.startsWith('3')) {
+                logoHtml = '<i class="fab fa-cc-amex" style="color: #10b981;"></i>';
+            }
+            if (logoFront) logoFront.innerHTML = logoHtml;
+            if (logoBack) logoBack.innerHTML = logoHtml;
+            
+            // Boşluklu biçimlendirme
+            let formatted = '';
+            for (let i = 0; i < val.length; i++) {
+                if (i > 0 && i % 4 === 0) {
+                    formatted += ' ';
+                }
+                formatted += val[i];
+            }
+            this.value = formatted;
+            
+            // Önizleme güncelle
+            let displayVal = formatted;
+            const remaining = 16 - val.length;
+            if (remaining > 0) {
+                if (formatted.length > 0) displayVal += ' ';
+                for (let i = 0; i < remaining; i++) {
+                    if (i > 0 && i % 4 === 0) displayVal += ' ';
+                    displayVal += '•';
+                }
+            }
+            if (cardNumDisplay) cardNumDisplay.textContent = displayVal;
+        });
+    }
+
+    if (cardHolderInput) {
+        cardHolderInput.addEventListener('input', function() {
+            let val = this.value.toUpperCase();
+            // Türkçe karakterler ve harf/boşluk izni
+            val = val.replace(/[^A-ZÇĞİÖŞÜ\s]/g, '');
+            this.value = val;
+            if (cardHolderDisplay) {
+                cardHolderDisplay.textContent = val.trim() || 'AD SOYAD';
+            }
+        });
+    }
+
+    if (cardExpiryInput) {
+        cardExpiryInput.addEventListener('input', function() {
+            let val = this.value.replace(/\D/g, '');
+            if (val.length > 4) val = val.substring(0, 4);
+            
+            if (val.length >= 2) {
+                val = val.substring(0, 2) + '/' + val.substring(2);
+            }
+            this.value = val;
+            if (cardExpiryDisplay) {
+                cardExpiryDisplay.textContent = val || 'AA/YY';
+            }
+        });
+    }
+
+    if (cardCvvInput) {
+        cardCvvInput.addEventListener('input', function() {
+            let val = this.value.replace(/\D/g, '');
+            if (val.length > 3) val = val.substring(0, 3);
+            this.value = val;
+            if (cardCvvDisplay) {
+                cardCvvDisplay.textContent = val || '•••';
+            }
+        });
+        
+        // CVC Odaklanma - 3D Kart Döndürme
+        cardCvvInput.addEventListener('focus', function() {
+            if (creditCardPreview) creditCardPreview.classList.add('flipped');
+        });
+        
+        cardCvvInput.addEventListener('blur', function() {
+            if (creditCardPreview) creditCardPreview.classList.remove('flipped');
+        });
+    }
+
+    // Adım 2 Form Validation Kontrolü
+    const paymentFormElement = document.getElementById('paymentFormElement');
+    if (paymentFormElement) {
+        paymentFormElement.addEventListener('submit', function(e) {
+            const selectedCard = document.querySelector('input[name="payment_method"]:checked');
+            if (!selectedCard) {
+                e.preventDefault();
+                alert('Lütfen bir ödeme yöntemi seçiniz.');
+                return false;
+            }
+            if (selectedCard.value === 'credit_card') {
+                const number = (document.getElementById('cardNumberInput').value || '').replace(/\s/g, '');
+                const holder = (document.getElementById('cardHolderInput').value || '').trim();
+                const expiry = (document.getElementById('cardExpiryInput').value || '').trim();
+                const cvv = (document.getElementById('cardCvvInput').value || '').trim();
+                
+                if (number.length !== 16 || holder === '' || expiry.length !== 5 || cvv.length !== 3) {
+                    e.preventDefault();
+                    alert('Lütfen kart bilgilerinizi eksiksiz ve doğru giriniz.');
+                    return false;
+                }
+            }
+        });
+    }
+});
+
+// IBAN kopyalama fonksiyonu
+function copyIban(elementId) {
+    const ibanEl = document.getElementById(elementId);
+    if (!ibanEl) return;
+    const ibanText = ibanEl.textContent.trim();
+    navigator.clipboard.writeText(ibanText).then(() => {
+        const wrapper = ibanEl.closest('.iban-copy-wrapper');
+        const btn = wrapper ? wrapper.querySelector('.btn-copy-iban') : null;
+        if (btn) {
+            const icon = btn.querySelector('i');
+            const copyText = btn.querySelector('.copy-text');
+            icon.className = 'fas fa-check';
+            icon.style.color = '#10b981';
+            if (copyText) copyText.textContent = 'Kopyalandı!';
+            setTimeout(() => {
+                icon.className = 'far fa-copy';
+                icon.style.color = '';
+                if (copyText) copyText.textContent = 'Kopyala';
+            }, 2000);
+        }
+    }).catch(err => {
+        console.error('Kopyalama başarısız:', err);
+    });
+}
+
+// Sipariş numarası kopyalama fonksiyonu
+function copyOrderNumber() {
+    const orderNumEl = document.getElementById('transferOrderNumber');
+    if (!orderNumEl) return;
+    const orderNumText = orderNumEl.textContent.trim();
+    navigator.clipboard.writeText(orderNumText).then(() => {
+        const btn = document.querySelector('.btn-copy-order-number');
+        if (btn) {
+            const icon = btn.querySelector('i');
+            const copyText = btn.querySelector('#copyOrderNumberText');
+            icon.className = 'fas fa-check';
+            icon.style.color = '#10b981';
+            if (copyText) copyText.textContent = 'Kopyalandı!';
+            setTimeout(() => {
+                icon.className = 'far fa-copy';
+                icon.style.color = '';
+                if (copyText) copyText.textContent = 'Kopyala';
+            }, 2000);
+        }
+    }).catch(err => {
+        console.error('Sipariş no kopyalama başarısız:', err);
+    });
+}
+    
+document.addEventListener('DOMContentLoaded', function() {
     // İl ve İlçe Dropdown Yükleme
     loadCitiesAndDistricts();
     
@@ -1109,8 +2064,7 @@ function loadCitiesAndDistricts() {
     if (!citySelect || !districtSelect) return;
     
     // JSON dosyasını yükle
-    fetch(turkiyeIllerIlcelerUrl)
-        .then(response => response.json())
+    fetchCitiesAndDistricts()
         .then(data => {
             // İlleri dropdown'a ekle
             data.iller.forEach(il => {
@@ -1123,7 +2077,7 @@ function loadCitiesAndDistricts() {
             
             // Varsayılan adres varsa ve form hatası yoksa, varsayılan adresi yükle
             <?php if ($defaultAddress && empty($addressData)): ?>
-            const defaultAddress = <?php echo htmlspecialchars(json_encode($defaultAddress), ENT_QUOTES, 'UTF-8'); ?>;
+            const defaultAddress = <?php echo json_encode($defaultAddress, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
             if (defaultAddress && defaultAddress.city) {
                 citySelect.value = defaultAddress.city;
                 loadDistrictsForCity(defaultAddress.city, defaultAddress.district);
@@ -1186,8 +2140,7 @@ function loadDistrictsForCity(cityName, selectedDistrict = '') {
     
     if (!citySelect || !districtSelect) return;
     
-    fetch(turkiyeIllerIlcelerUrl)
-        .then(response => response.json())
+    fetchCitiesAndDistricts()
         .then(data => {
             const selectedCity = data.iller.find(il => il.il_adi === cityName);
             

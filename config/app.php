@@ -5,7 +5,7 @@
 
 return [
     'name' => 'ZERO1 WEAR',
-    'url' => 'http://localhost/zero1',
+    'url' => 'https://ketasoft.com',
     'timezone' => 'Europe/Istanbul',
     'locale' => 'tr_TR',
     'currency' => 'TRY',
@@ -16,7 +16,7 @@ return [
     
     // Dosya yükleme
     'upload_path' => __DIR__ . '/../public/uploads/',
-    'upload_url' => '/zero1/public/uploads/',
+    'upload_url' => '/public/uploads/',
     'max_upload_size' => 5242880, // 5MB
     
     // Pagination

@@ -36,7 +36,9 @@ $formData = [
     'parent_id' => $category['parent_id'],
     'sort_order' => $category['sort_order'],
     'status' => $category['status'],
-    'image' => $category['image'] ?? null
+    'image' => $category['image'] ?? null,
+    'meta_title' => $category['meta_title'] ?? '',
+    'meta_description' => $category['meta_description'] ?? ''
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -46,7 +48,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'description' => trim($_POST['description'] ?? ''),
         'parent_id' => $_POST['parent_id'] ?? '',
         'sort_order' => $_POST['sort_order'] ?? '0',
-        'status' => $_POST['status'] ?? 'active'
+        'status' => $_POST['status'] ?? 'active',
+        'meta_title' => trim($_POST['meta_title'] ?? ''),
+        'meta_description' => trim($_POST['meta_description'] ?? '')
     ];
 
     if (empty($formData['name'])) {
@@ -84,7 +88,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (!$error) {
                         $db->query("
                             UPDATE categories SET
-                                name = ?, slug = ?, description = ?, parent_id = ?, sort_order = ?, status = ?, image = ?
+                                name = ?, slug = ?, description = ?, parent_id = ?, sort_order = ?, status = ?, image = ?,
+                                meta_title = ?, meta_description = ?
                             WHERE id = ?
                         ", [
                             $formData['name'],
@@ -94,6 +99,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $formData['sort_order'],
                             $formData['status'],
                             $image_path,
+                            $formData['meta_title'] ?: null,
+                            $formData['meta_description'] ?: null,
                             $category_id
                         ]);
 
@@ -157,6 +164,16 @@ include __DIR__ . '/../includes/header.php';
             <div class="form-group">
                 <label for="description">Açıklama</label>
                 <textarea id="description" name="description" rows="4" class="form-control"><?php echo e($formData['description']); ?></textarea>
+            </div>
+
+            <div class="form-group">
+                <label for="meta_title">Meta Başlık (SEO)</label>
+                <input type="text" id="meta_title" name="meta_title" value="<?php echo e($formData['meta_title']); ?>" class="form-control" placeholder="Arama motoru başlığı">
+            </div>
+
+            <div class="form-group">
+                <label for="meta_description">Meta Açıklama (SEO)</label>
+                <textarea id="meta_description" name="meta_description" rows="3" class="form-control" placeholder="Arama motoru açıklaması"><?php echo e($formData['meta_description']); ?></textarea>
             </div>
 
             <div class="form-group">

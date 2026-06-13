@@ -13,6 +13,9 @@ $currentPage = $currentPage ?? 'dashboard';
     <title><?php echo e($pageTitle); ?> - Admin Panel</title>
     <link rel="stylesheet" href="<?php echo url('public/css/admin.css'); ?>">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <?php if (in_array($currentPage, ['dashboard', 'statistics'])): ?>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+    <?php endif; ?>
 </head>
 <body>
     <div class="admin-wrapper">

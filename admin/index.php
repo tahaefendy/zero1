@@ -49,6 +49,32 @@ $low_stock_products = $db->fetchAll("
     LIMIT 10
 ");
 
+// Günlük Satış Verileri (Son 7 Gün)
+$daily_sales = $db->fetchAll("
+    SELECT DATE(created_at) as date, SUM(total_amount) as total
+    FROM orders 
+    WHERE payment_status = 'paid' 
+    AND created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+    GROUP BY DATE(created_at)
+    ORDER BY date ASC
+");
+
+$chart_labels = [];
+$chart_data = [];
+$today = new DateTime();
+for ($i = 6; $i >= 0; $i--) {
+    $date = (clone $today)->modify("-$i days")->format('Y-m-d');
+    $chart_labels[] = (clone $today)->modify("-$i days")->format('d M');
+    $val = 0;
+    foreach ($daily_sales as $sale) {
+        if ($sale['date'] === $date) {
+            $val = $sale['total'];
+            break;
+        }
+    }
+    $chart_data[] = $val;
+}
+
 include __DIR__ . '/includes/header.php';
 ?>
 
@@ -119,6 +145,61 @@ include __DIR__ . '/includes/header.php';
             </div>
         </div>
     </div>
+
+    <!-- Charts Section -->
+    <div class="dashboard-grid" style="margin-top: 20px;">
+        <div class="dashboard-card">
+            <div class="card-header">
+                <h2>Son 7 Günlük Satış Trendi</h2>
+            </div>
+            <div class="card-body">
+                <canvas id="salesChart" height="100"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const ctx = document.getElementById('salesChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: <?php echo json_encode($chart_labels); ?>,
+                datasets: [{
+                    label: 'Günlük Satış (₺)',
+                    data: <?php echo json_encode($chart_data); ?>,
+                    borderColor: '#CC3636',
+                    backgroundColor: 'rgba(204, 54, 54, 0.1)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    legend: {
+                        display: false
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        grid: {
+                            color: 'rgba(255, 255, 255, 0.05)'
+                        }
+                    },
+                    x: {
+                        grid: {
+                            display: false
+                        }
+                    }
+                }
+            }
+        });
+    });
+    </script>
 
     <!-- Content Grid -->
     <div class="dashboard-grid">

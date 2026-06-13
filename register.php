@@ -25,7 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     checkCsrfToken();
     
     // Rate limiting kontrolü
-    $rateLimit = checkRateLimit('register_' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 3, 3600); // 1 saatte 3 kayıt
+    $rateLimit = checkRateLimit('register_' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 5, 3600); // 1 saatte 5 kayıt
     if (!$rateLimit['allowed']) {
         $errors[] = $rateLimit['message'];
     } else {
@@ -128,6 +128,98 @@ $isAuthPage = true; // Header için flag
 include __DIR__ . '/views/layouts/header.php';
 ?>
 
+<style>
+/* Dynamic Password Strength Indicator Fallback */
+.password-strength-container {
+    margin-top: 6px !important;
+    display: none;
+    flex-direction: column !important;
+    gap: 6px !important;
+}
+
+.password-strength-bar-bg {
+    width: 100% !important;
+    height: 5px !important;
+    background-color: #121612 !important; /* Dark track background */
+    border-radius: 3px !important;
+    overflow: hidden !important;
+}
+
+.password-strength-bar {
+    height: 100% !important;
+    width: 0%;
+    border-radius: 3px !important;
+    transition: width 0.3s ease, background-color 0.3s ease !important;
+}
+
+/* Strength Colors - Progress bar highlights */
+.password-strength-bar.very-weak {
+    width: 20% !important;
+    background-color: #CC3636 !important;
+}
+
+.password-strength-bar.weak {
+    width: 40% !important;
+    background-color: #E87171 !important;
+}
+
+.password-strength-bar.medium {
+    width: 60% !important;
+    background-color: #f59e0b !important;
+}
+
+.password-strength-bar.strong {
+    width: 80% !important;
+    background-color: #10b981 !important;
+}
+
+.password-strength-bar.very-strong {
+    width: 100% !important;
+    background-color: #10b981 !important;
+}
+
+.password-strength-text {
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    text-transform: uppercase !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+    transition: color 0.3s ease !important;
+    margin-top: 2px !important;
+}
+
+.password-strength-text.very-weak { color: #CC3636 !important; }
+.password-strength-text.weak { color: #E87171 !important; }
+.password-strength-text.medium { color: #f59e0b !important; }
+.password-strength-text.strong { color: #10b981 !important; }
+
+/* Password Matching Indicator Fallback */
+.password-match-container {
+    margin-top: 8px !important;
+    display: none;
+    align-items: center !important;
+    gap: 6px !important;
+    font-size: 13px !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+}
+
+.password-match-container.match {
+    color: #10b981 !important;
+}
+
+.password-match-container.mismatch {
+    color: #CC3636 !important;
+}
+
+.password-match-container span {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+    font-size: 13px !important;
+}
+
+.password-match-container i {
+    font-size: 14px !important;
+}
+</style>
+
 <div class="auth-container">
     <div class="container">
         <div class="auth-wrapper">
@@ -220,7 +312,7 @@ include __DIR__ . '/views/layouts/header.php';
                     </div>
 
                     <div class="form-group">
-                        <label for="password">Şifre</label>
+                        <label for="password">Şifre Oluşturun</label>
                         <div class="input-wrapper">
                             <i class="fas fa-lock input-icon"></i>
                             <input 
@@ -235,6 +327,13 @@ include __DIR__ . '/views/layouts/header.php';
                             <button type="button" class="password-toggle" onclick="togglePassword('password')">
                                 <i class="fas fa-eye" id="password-toggle-icon"></i>
                             </button>
+                        </div>
+                        <!-- Şifre Uygunluk Barı -->
+                        <div class="password-strength-container" id="password-strength-container">
+                            <div class="password-strength-bar-bg">
+                                <div id="password-strength-bar" class="password-strength-bar"></div>
+                            </div>
+                            <div class="password-strength-text" id="password-strength-text">-</div>
                         </div>
                         <small class="form-help">Şifre en az 8 karakter olmalı ve büyük harf, küçük harf, rakam ve özel karakter içermelidir.</small>
                     </div>
@@ -255,6 +354,11 @@ include __DIR__ . '/views/layouts/header.php';
                             <button type="button" class="password-toggle" onclick="togglePassword('password_confirm')">
                                 <i class="fas fa-eye" id="password_confirm-toggle-icon"></i>
                             </button>
+                        </div>
+                        <!-- Şifre Eşleşme Bildirimi -->
+                        <div class="password-match-container" id="password-match-container">
+                            <i id="password-match-icon" class="fas"></i>
+                            <span id="password-match-text"></span>
                         </div>
                     </div>
 
@@ -342,6 +446,158 @@ document.addEventListener('DOMContentLoaded', function() {
         link.addEventListener('click', function(e) {
             e.stopPropagation(); // Checkbox'a tıklama event'ini engelle
         });
+    });
+
+    // Şifre gücü ve eşleşme kontrolü öğeleri
+    const passwordInput = document.getElementById('password');
+    const passwordConfirmInput = document.getElementById('password_confirm');
+    
+    const strengthContainer = document.getElementById('password-strength-container');
+    const strengthText = document.getElementById('password-strength-text');
+    const strengthBar = document.getElementById('password-strength-bar');
+    
+    const matchContainer = document.getElementById('password-match-container');
+    const matchText = document.getElementById('password-match-text');
+    const matchIcon = document.getElementById('password-match-icon');
+    
+    const registerForm = document.querySelector('.auth-form');
+
+    // Şifre gücünü hesapla
+    function evaluatePasswordStrength(password) {
+        let score = 0;
+        if (password.length >= 8) score++;
+        if (/[A-Z]/.test(password)) score++;
+        if (/[a-z]/.test(password)) score++;
+        if (/[0-9]/.test(password)) score++;
+        if (/[^A-Za-z0-9]/.test(password)) score++;
+        return score;
+    }
+
+    // Şifre gücü barını güncelle
+    function updateStrengthIndicator() {
+        const password = passwordInput.value;
+        
+        // Temizle
+        strengthBar.className = 'password-strength-bar';
+        strengthText.className = 'password-strength-text';
+        
+        if (password.length === 0) {
+            strengthContainer.style.display = 'none';
+            return;
+        }
+        
+        strengthContainer.style.display = 'flex';
+        const score = evaluatePasswordStrength(password);
+        
+        if (score <= 1) {
+            strengthText.textContent = 'Çok Zayıf';
+            strengthText.classList.add('very-weak');
+            strengthBar.classList.add('very-weak');
+        } else if (score === 2) {
+            strengthText.textContent = 'Zayıf';
+            strengthText.classList.add('weak');
+            strengthBar.classList.add('weak');
+        } else if (score === 3) {
+            strengthText.textContent = 'Orta';
+            strengthText.classList.add('medium');
+            strengthBar.classList.add('medium');
+        } else if (score === 4) {
+            strengthText.textContent = 'Güçlü';
+            strengthText.classList.add('strong');
+            strengthBar.classList.add('strong');
+        } else if (score === 5) {
+            strengthText.textContent = 'Çok Güçlü';
+            strengthText.classList.add('strong');
+            strengthBar.classList.add('very-strong');
+        }
+    }
+
+    // Şifre eşleşmesini kontrol et
+    let hasAttemptedSubmit = false;
+
+    function checkPasswordMatch() {
+        const password = passwordInput.value;
+        const confirm = passwordConfirmInput.value;
+        
+        if (confirm.length === 0) {
+            matchContainer.style.display = 'none';
+            if (!hasAttemptedSubmit) {
+                passwordInput.classList.remove('input-error', 'input-success');
+                passwordConfirmInput.classList.remove('input-error', 'input-success');
+            }
+            return;
+        }
+        
+        matchContainer.style.display = 'flex';
+        
+        if (password === confirm) {
+            matchContainer.className = 'password-match-container match';
+            matchText.textContent = 'Şifreler eşleşti.';
+            matchIcon.className = 'fas fa-check-circle';
+            
+            passwordInput.classList.remove('input-error');
+            passwordConfirmInput.classList.remove('input-error');
+            passwordInput.classList.add('input-success');
+            passwordConfirmInput.classList.add('input-success');
+        } else {
+            matchContainer.className = 'password-match-container mismatch';
+            matchText.textContent = 'Şifreler eşleşmiyor!';
+            matchIcon.className = 'fas fa-times-circle';
+            
+            passwordInput.classList.remove('input-success');
+            passwordConfirmInput.classList.remove('input-success');
+            
+            // Eğer kullanıcı şifre tekrarını yazmayı bitirdiyse veya daha önce göndermeyi denediyse kırmızı yap
+            if (hasAttemptedSubmit || confirm.length >= password.length) {
+                passwordInput.classList.add('input-error');
+                passwordConfirmInput.classList.add('input-error');
+            }
+        }
+    }
+
+    // Olay dinleyicileri
+    passwordInput.addEventListener('input', function() {
+        updateStrengthIndicator();
+        checkPasswordMatch();
+    });
+    
+    passwordConfirmInput.addEventListener('input', checkPasswordMatch);
+    
+    // Blur durumunda da hata kenarlığını kontrol et
+    passwordConfirmInput.addEventListener('blur', function() {
+        const password = passwordInput.value;
+        const confirm = passwordConfirmInput.value;
+        if (confirm.length > 0 && password !== confirm) {
+            passwordInput.classList.add('input-error');
+            passwordConfirmInput.classList.add('input-error');
+        }
+    });
+
+    // Form gönderme kontrolü
+    registerForm.addEventListener('submit', function(e) {
+        const password = passwordInput.value;
+        const confirm = passwordConfirmInput.value;
+        
+        if (password !== confirm) {
+            e.preventDefault(); // Formun gönderilmesini engelle
+            
+            hasAttemptedSubmit = true;
+            
+            // Kırmızı hata durumlarını tetikle
+            passwordInput.classList.remove('input-success');
+            passwordConfirmInput.classList.remove('input-success');
+            passwordInput.classList.add('input-error');
+            passwordConfirmInput.classList.add('input-error');
+            
+            matchContainer.style.display = 'flex';
+            matchContainer.className = 'password-match-container mismatch';
+            matchText.textContent = 'Şifreler eşleşmiyor!';
+            matchIcon.className = 'fas fa-times-circle';
+            
+            // Hatalı alana odaklan ve sayfayı oraya kaydır
+            passwordConfirmInput.focus();
+            passwordConfirmInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
     });
 });
 </script>

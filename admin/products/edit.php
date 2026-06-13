@@ -75,7 +75,9 @@ $formData = [
     'status' => $product['status'],
     'featured' => $product['featured'],
     'size_chart' => $sizeChartFormatted,
-    'specifications' => $specificationsFormatted
+    'specifications' => $specificationsFormatted,
+    'meta_title' => $product['meta_title'],
+    'meta_description' => $product['meta_description']
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -94,7 +96,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'status' => $_POST['status'] ?? 'active',
         'featured' => isset($_POST['featured']) ? '1' : '0',
         'size_chart' => trim($_POST['size_chart'] ?? ''),
-        'specifications' => trim($_POST['specifications'] ?? '')
+        'specifications' => trim($_POST['specifications'] ?? ''),
+        'meta_title' => trim($_POST['meta_title'] ?? ''),
+        'meta_description' => trim($_POST['meta_description'] ?? '')
     ];
 
     // Validasyon
@@ -159,7 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             name = ?, slug = ?, description = ?, short_description = ?,
                             sku = ?, category_id = ?, price = ?, compare_price = ?,
                             stock_quantity = 0, weight = NULL, status = ?, featured = ?,
-                            size_chart = ?, specifications = ?
+                            size_chart = ?, specifications = ?, meta_title = ?, meta_description = ?
                         WHERE id = ?
                     ", [
                         $formData['name'],
@@ -174,6 +178,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $formData['featured'],
                         $size_chart_json,
                         $specifications_json,
+                        $formData['meta_title'] ?: null,
+                        $formData['meta_description'] ?: null,
                         $product_id
                     ]);
 
@@ -420,6 +426,16 @@ include __DIR__ . '/../includes/header.php';
                     <div class="form-group">
                         <label for="description">Açıklama</label>
                         <textarea id="description" name="description" rows="8" class="form-control"><?php echo e($formData['description']); ?></textarea>
+                    </div>
+
+                    <h2 class="section-title mt-4">SEO Bilgileri</h2>
+                    <div class="form-group">
+                        <label for="meta_title">Meta Başlık (Title)</label>
+                        <input type="text" id="meta_title" name="meta_title" value="<?php echo e($formData['meta_title'] ?? ''); ?>" class="form-control" placeholder="Arama motoru başlığı">
+                    </div>
+                    <div class="form-group">
+                        <label for="meta_description">Meta Açıklama (Description)</label>
+                        <textarea id="meta_description" name="meta_description" rows="3" class="form-control" placeholder="Arama motoru açıklaması"><?php echo e($formData['meta_description'] ?? ''); ?></textarea>
                     </div>
                 </div>
 

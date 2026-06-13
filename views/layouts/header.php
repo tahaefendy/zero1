@@ -4,14 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?php echo isset($pageTitle) ? e($pageTitle) . ' - ' : ''; ?>ZERO1</title>
-    <link rel="stylesheet" href="<?php echo url('public/css/style.css'); ?>">
+    <link rel="stylesheet" href="<?php echo url('public/css/style.css'); ?>?v=1.0.4">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <script>
-        // Kullanıcı giriş durumunu JavaScript'e aktar
+        // Kullanıcı giriş durumunu ve base URL'i JavaScript'e aktar
         window.isLoggedIn = <?php echo isLoggedIn() ? 'true' : 'false'; ?>;
+        window.baseUrl = '<?php echo rtrim(url(), "/"); ?>';
     </script>
 </head>
 <body>
